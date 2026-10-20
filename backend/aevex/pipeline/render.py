@@ -32,6 +32,11 @@ from aevex.services.transcoding.presets import ExportOptions
 
 load_modules()
 
+from aevex.ml import features  # noqa: E402
+
+features.register("temporal.stabilizer", "available",
+                  "One-Euro landmark filtering + flow-gated correction-layer stabilisation, reset on cuts")
+
 
 class FrameEditor:
     """Stateful per-video editor (temporal state lives here; one instance per render)."""

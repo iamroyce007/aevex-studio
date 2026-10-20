@@ -35,7 +35,17 @@ IMPLEMENTED: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "media.proxy": ("available", "", ()),
 }
 
-PLANNED: dict[str, str] = {}
+PLANNED: dict[str, str] = {
+    fid: "not implemented in this build yet; control is disabled"
+    for fid in (
+        "skin.retouch", "skin.tone", "age.wrinkles", "age.overall", "eyes.iris", "eyes.sclera", "eyes.clarity",
+        "hair.recolor", "hair.grey", "hair.finish", "neck.retouch", "marks.tracking", "marks.editing",
+        "eyebrows.density", "eyebrows.shape", "eyebrows.color", "eyelashes.lashline", "eyelashes.strands",
+        "firmness.texture", "geometry.deformation", "reference.deaging", "reference.micro_detail",
+        "temporal.stabilizer", "temporal.scene_cuts", "voice.dsp", "voice.reference", "voice.separation",
+        "generative.refinement",
+    )
+}
 
 UNAVAILABLE: dict[str, str] = {
     "hair.hairstyle_replacement": "requires a validated generative hair model; none is integrated",
@@ -45,7 +55,24 @@ UNAVAILABLE: dict[str, str] = {
 }
 
 
+_loaded = False
+
+
+def _ensure_loaded() -> None:
+    """Feature registration happens when implementing modules import; make sure they all have."""
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    from aevex.pipeline import register_all
+    from aevex.pipeline.graph import load_modules
+
+    register_all()
+    load_modules()
+
+
 def feature_status() -> dict[str, dict]:
+    _ensure_loaded()
     out: dict[str, dict] = {}
     for fid, (status, note, models) in IMPLEMENTED.items():
         ok, why = _models(*models)

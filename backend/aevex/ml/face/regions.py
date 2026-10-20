@@ -220,16 +220,18 @@ class FaceRegions:
 
     @cached_property
     def lower_face(self) -> np.ndarray:
-        """Face oval below the nostrils (beard / moustache zone), lips excluded."""
+        """Beard zone: face oval below the nose tip (cheek beard + moustache + chin), nose and lips excluded."""
         oval = self.poly(self.P(M.FACE_OVAL))
-        nose_base = self.P(2) - self.ey * 0.06 * self.iod
+        tip = self.P(1)
         yy, xx = np.mgrid[0:self.shape[0], 0:self.shape[1]].astype(np.float32)
-        below = ((xx - nose_base[0]) * self.ey[0] + (yy - nose_base[1]) * self.ey[1]) > 0
-        return np.clip(oval * below - self.dilate(self.lips, 0.01), 0, 1)
+        below = ((xx - tip[0]) * self.ey[0] + (yy - tip[1]) * self.ey[1]) > 0
+        nose = cv2.convexHull(self.P([1, 4, 5, 45, 275, 48, 278, 64, 294, 98, 327, 2, 129, 358, 219, 439]).astype(np.float32))
+        nose_m = self.dilate(self.poly(nose.reshape(-1, 2)), 0.03)
+        return np.clip(oval * below - nose_m - self.dilate(self.lips, 0.01), 0, 1)
 
     @cached_property
     def facial_hair(self) -> np.ndarray:
-        """Beard/moustache likelihood: darker *and* more textured than this person's own cheek skin.
+        """Beard/moustache likelihood: brightness differs from (darker or greyer than) and texture exceeds the cheek skin.
 
         Heuristic (no licensed facial-hair segmenter is integrated); used to protect facial hair from
         skin filters and to describe reference footage. Combined with the segmenter's hair channel.
@@ -240,19 +242,21 @@ class FaceRegions:
             return self.blank()
         lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
         L = lab[..., 0]
-        sigma = max(0.025 * self.iod, 0.8)
-        tex = np.sqrt(np.maximum(cv2.GaussianBlur(L * L, (0, 0), sigma * 2) - cv2.GaussianBlur(L, (0, 0), sigma * 2) ** 2, 0))
-        hp = L - cv2.GaussianBlur(L, (0, 0), sigma)
-        tex = tex + 0.5 * cv2.GaussianBlur(np.abs(hp), (0, 0), sigma * 2)
-        ref_zone = (self._ellipse(self.P(M.R_CHEEK) - self.ey * 0.25 * self.iod, 0.18 * self.iod, 0.12 * self.iod)
-                    + self._ellipse(self.P(M.L_CHEEK) - self.ey * 0.25 * self.iod, 0.18 * self.iod, 0.12 * self.iod)) > 0.5
+        hp = L - cv2.GaussianBlur(L, (0, 0), max(0.012 * self.iod, 0.6))
+        fine_tex = cv2.GaussianBlur(np.abs(hp), (0, 0), max(0.03 * self.iod, 0.8))
+        # Skin reference from areas that are skin even on full-bearded people: upper cheeks + forehead.
+        ref_zone = (self._ellipse(self.P(117) + self.ey * 0.05 * self.iod, 0.13 * self.iod, 0.08 * self.iod)
+                    + self._ellipse(self.P(346) + self.ey * 0.05 * self.iod, 0.13 * self.iod, 0.08 * self.iod)
+                    + self._ellipse(self.P(151), 0.25 * self.iod, 0.10 * self.iod)) > 0.5
         if ref_zone.sum() < 10:
             return self.blank()
-        l_ref, t_ref = float(np.median(L[ref_zone])), float(np.median(tex[ref_zone]))
-        dark = np.clip((l_ref - L - 6.0) / 18.0, 0, 1)
-        rough = np.clip((tex - t_ref * 1.3) / (t_ref * 1.5 + 2.0), 0, 1)
-        score = cv2.GaussianBlur(dark * rough, (0, 0), sigma * 2.5)
-        score = np.clip((score - 0.12) / 0.25, 0, 1)
+        l_ref = float(np.median(L[ref_zone]))
+        t_ref = float(np.percentile(fine_tex[ref_zone], 30)) + 0.3
+        rough = np.clip((fine_tex - 1.6 * t_ref) / (1.5 * t_ref + 0.5), 0, 1)
+        rough_strong = np.clip((fine_tex - 2.5 * t_ref) / (2.0 * t_ref + 0.5), 0, 1)
+        deviation = np.clip((np.abs(L - l_ref) - 5.0) / 15.0, 0, 1)  # dark OR grey/white hair
+        score = cv2.GaussianBlur(np.maximum(rough * deviation, rough_strong), (0, 0), max(0.04 * self.iod, 1.0))
+        score = np.clip((score - 0.15) / 0.3, 0, 1)
         if self.seg is not None:
             score = np.maximum(score, np.clip((self.seg_channel("hair") - 0.3) / 0.4, 0, 1))
         return self.soften(score * zone, 0.03)
