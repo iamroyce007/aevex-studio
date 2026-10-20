@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "aevex-api",
+      "runtimeExecutable": "/Users/anirudhramakrishnan/Downloads/DEAGE/backend/.venv/bin/python",
+      "runtimeArgs": ["-m", "aevex.cli", "serve", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "aevex-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "/Users/anirudhramakrishnan/Downloads/DEAGE/frontend", "run", "dev"],
+      "port": 3000
+    }
+  ]
+}

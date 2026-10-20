@@ -49,6 +49,11 @@ MODELS: dict[str, ModelSpec] = {
             None, "Apache-2.0", "yes", "identity embedding for within-character consistency checks and evaluation",
         ),
         ModelSpec(
+            "opencv_yunet", "face_detection_yunet_2023mar.onnx",
+            "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+            None, "MIT", "yes", "multi-scale face detection (wide shots, small faces)",
+        ),
+        ModelSpec(
             "bisenet_face_parsing", "bisenet_resnet18.onnx",
             "https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.onnx",
             None, "MIT code; weights trained on CelebAMask-HQ (non-commercial research data)", "review",
