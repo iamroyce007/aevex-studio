@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Local runtime data: databases, object storage, scratch, master encryption key
+backend/var/
+*.key
+.env
+.env.local
+
+# Model weights are downloaded by `aevex models download` (see docs/MODELS_AND_LICENSES.md)
+backend/models/*
+!backend/models/README.md
+services/inference/*/weights/
+services/inference/*/.venv/
+
+# Test media: third-party stock clips are licensed for use, not redistribution
+testdata/media/
+testdata/out/
+
+# Character datasets contain identity-sensitive, licensed material and never belong in git
+datasets/*
+!datasets/README.md
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+*.tsbuildinfo
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
