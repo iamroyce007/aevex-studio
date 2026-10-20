@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     env: Literal["development", "production", "test"] = "development"
     data_dir: Path = BACKEND_ROOT / "var"
     models_dir: Path = BACKEND_ROOT / "models"
+    datasets_dir: Path = BACKEND_ROOT.parent / "datasets"  # local, licensed character datasets (never in git)
 
     database_url: str = ""  # default: sqlite file under data_dir
     redis_url: str = "redis://localhost:6379/0"
