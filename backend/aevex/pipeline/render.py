@@ -1,0 +1,204 @@
+"""Rendering: decode → per-face graph (stabilised landmarks) → temporal correction layer → encode with audio."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import tempfile
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import numpy as np
+
+from aevex.core.config import get_settings
+from aevex.core.db import session_scope
+from aevex.core.storage import get_storage
+from aevex.ml.face.pose import Camera, estimate_pose
+from aevex.ml.face.segmenter import head_crop_box, shared_segmenter
+from aevex.ml.temporal.landmarks import LandmarkStabilizer
+from aevex.ml.temporal.scene import cuts_from_scores
+from aevex.models import MediaAsset, Project
+from aevex.pipeline.analysis_store import Analysis, load_analysis
+from aevex.pipeline.graph import FaceFrame, load_modules, needs_segmentation, process_face
+from aevex.pipeline.keyframes import module_params
+from aevex.schemas.edit import EditDocument
+from aevex.services.assets import store_asset
+from aevex.services.jobs import JobCancelled, JobContext, job_handler
+from aevex.services.media_ingestion.probe import MediaInfo, probe
+from aevex.services.transcoding.export import Cancelled, encode_frames, plan_export
+from aevex.services.transcoding.frames import Frame, FrameDecoder
+from aevex.services.transcoding.presets import ExportOptions
+
+load_modules()
+
+
+class FrameEditor:
+    """Stateful per-video editor (temporal state lives here; one instance per render)."""
+
+    def __init__(self, analysis: Analysis, doc: EditDocument, width: int, height: int):
+        self.a = analysis
+        self.doc = doc
+        self.w, self.h = width, height
+        temporal = module_params(doc, "temporal", 0) or {"strength": 60, "landmark_smoothing": 50, "scene_cut_sensitivity": 50}
+        self.cuts = cuts_from_scores(analysis.scene_scores, float(temporal.get("scene_cut_sensitivity", 50)))
+        self.stabilizers = {t: LandmarkStabilizer(float(temporal.get("landmark_smoothing", 50))) for t in doc.targets.track_ids}
+        self.temporal_strength = float(temporal.get("strength", 60))
+        self.need_seg = needs_segmentation(doc)
+        self.cam = Camera.approximate(width, height)
+        self.poses: dict[int, object] = {}
+        self.extras: dict = {"camera": self.cam, "temporal": {}, "w": width, "h": height}
+        from aevex.ml.temporal.stabilizer import CorrectionStabilizer
+
+        self.correction = CorrectionStabilizer(self.temporal_strength)
+
+    def analysis_index(self, t: float) -> int | None:
+        i = self.a.frame_at_time(t)
+        if abs(float(self.a.frame_times[i]) - t) > 0.02:
+            return None
+        return i
+
+    def edit(self, image: np.ndarray, t: float, *, stabilise: bool = True) -> tuple[np.ndarray, list]:
+        idx = self.analysis_index(t)
+        if idx is None:
+            return image, []
+        cut = bool(self.cuts[idx])
+        if cut:
+            self.correction.reset()
+            self.poses.clear()
+        out = image
+        contexts = []
+        for track in self.doc.targets.track_ids:
+            i = self.a.observation(idx, track)
+            if i is None:
+                continue
+            lm = self.a.landmarks_px(i, self.w, self.h)
+            if stabilise:
+                lm = self.stabilizers[track](lm, t, cut)
+            try:
+                pose = estimate_pose(lm, self.cam, self.poses.get(track))
+                self.poses[track] = pose
+            except Exception:  # noqa: BLE001 - pose is optional for appearance nodes
+                pose = None
+            seg = None
+            if self.need_seg:
+                segm = shared_segmenter()
+                if segm is not None:
+                    seg = segm.segment(out, head_crop_box(lm, self.w, self.h))
+            face = FaceFrame(idx, track, lm, self.a.obs_blend[i], pose, float(self.a.obs_presence[i]))
+            edited, ctx = process_face(out, face, self.doc, seg, extras={**self.extras, "track": track})
+            if stabilise and self.temporal_strength > 0:
+                edited = self.correction.stabilise(track, out, edited, ctx)
+            if ctx.geometry or self._has_stage("geometry"):
+                edited, ctx = process_face(edited, face, self.doc, seg, extras={**self.extras, "track": track},
+                                           stages=("geometry",))
+            if self._has_stage("cgi"):
+                edited, _ = process_face(edited, face, self.doc, seg, extras={**self.extras, "track": track}, stages=("cgi",))
+            out = edited
+            contexts.append(ctx)
+        return out, contexts
+
+    def _has_stage(self, stage: str) -> bool:
+        from aevex.pipeline.graph import nodes_for
+
+        return bool(nodes_for(self.doc, stage))
+
+
+def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDocument, opts: ExportOptions, out_path: Path, *,
+                 frame_range: tuple[int, int] | None = None, max_side: int | None = None,
+                 on_progress: Callable[[float], None] | None = None, should_cancel: Callable[[], bool] | None = None) -> dict:
+    clip = None
+    if frame_range is not None:
+        f0, f1 = frame_range
+        t0 = float(analysis.frame_times[f0])
+        t1 = float(analysis.frame_times[min(f1, analysis.frame_count - 1)]) + 1e-3
+        clip = (t0, t1)
+    plan = plan_export(opts, info, source, clip=clip)
+    dec = FrameDecoder(source, info, depth=plan.process_depth, max_side=max_side,
+                       start_time=clip[0] if clip else None, end_time=clip[1] if clip else None)
+    editor = FrameEditor(analysis, doc, dec.width, dec.height)
+    total = (frame_range[1] - frame_range[0] + 1) if frame_range else analysis.frame_count
+    edited_frames = 0
+
+    def frames() -> Iterator[Frame]:
+        nonlocal edited_frames
+        for fr in dec:
+            if should_cancel and fr.index % 8 == 0 and should_cancel():
+                dec.close()
+                raise Cancelled()
+            out, ctxs = editor.edit(fr.image, fr.time)
+            edited_frames += bool(ctxs)
+            if on_progress and fr.index % 4 == 0:
+                on_progress(min(fr.index / max(total, 1), 0.99))
+            yield Frame(fr.index, fr.pts, fr.time, out, fr.time_base)
+
+    written = encode_frames(plan, frames(), out_path, info=info, width=dec.width, height=dec.height,
+                            timeline_origin=clip[0] if clip else 0.0)
+    return {"frames": written, "frames_with_edits": edited_frames, "encoder": plan.video.encoder, "notes": plan.notes}
+
+
+def provenance(doc: EditDocument, project: Project, extra: dict) -> dict:
+    from aevex import __version__
+    from aevex.ml.adapters.registry import recorded_checksums
+
+    doc_json = json.dumps(doc.model_dump(mode="json"), sort_keys=True)
+    return {
+        "generator": f"AEVEX Studio {__version__}",
+        "ai_modified": True,
+        "project_id": project.id,
+        "edit_document_sha256": hashlib.sha256(doc_json.encode()).hexdigest(),
+        "modules": sorted(k for k, v in doc.modules.items() if v.enabled),
+        "base_model_checksums": recorded_checksums(),
+        "character_id": project.character_id,
+        "adapter_id": project.adapter_id,
+        **extra,
+    }
+
+
+@job_handler("render", queue="vision")
+def render_job(ctx: JobContext) -> dict:
+    pid = ctx.project_id
+    preview = bool(ctx.params.get("preview"))
+    with session_scope() as db:
+        project = db.get(Project, pid)
+        doc = EditDocument.model_validate(ctx.params.get("document") or project.edit_document or {})
+        asset = db.get(MediaAsset, project.proxy_asset_id if preview else project.source_asset_id)
+        info = MediaInfo.from_dict(asset.media_info)
+        key, owner, akey = asset.storage_key, project.owner_id, project.analysis_key
+        db.expunge(project)
+    if not akey:
+        raise RuntimeError("project has no analysis yet")
+    analysis = load_analysis(akey)
+    opts = ExportOptions(**(ctx.params.get("options") or {}))
+    if preview:
+        opts = opts.model_copy(update={"preset": "mp4_h264", "quality": "draft", "resolution": "source"})
+    fr = ctx.params.get("range")
+    work = Path(tempfile.mkdtemp(dir=get_settings().scratch_dir, prefix="render-"))
+    try:
+        ctx.stage("Rendering", 0.0, 0.95)
+        with get_storage().local_copy(key) as src:
+            out = work / f"render{plan_export(opts, info, Path(src)).extension}"
+            try:
+                stats = render_video(Path(src), info, analysis, doc, opts, out, frame_range=tuple(fr) if fr else None,
+                                     max_side=1280 if preview else None, on_progress=ctx.progress, should_cancel=ctx.cancel_requested)
+            except Cancelled:
+                raise JobCancelled()
+        ctx.stage("Storing output", 0.95, 1.0)
+        kind = "preview" if preview else "output"
+        with session_scope() as db:
+            project = db.get(Project, pid)
+            out_asset = store_asset(db, path=out, key=f"projects/{pid}/renders/{ctx.job_id}{out.suffix}", kind=kind,
+                                    owner_id=owner, project_id=pid, media_info=probe(out).to_dict(),
+                                    filename=f"{project.name}_{'preview' if preview else 'render'}{out.suffix}")
+            prov = provenance(doc, project, {"job_id": ctx.job_id, "output_sha256": out_asset.sha256, "range": fr, **stats})
+            pkey = f"projects/{pid}/renders/{ctx.job_id}.provenance.json"
+            store_asset(db, path=_write_json(work / "provenance.json", prov), key=pkey, kind="provenance", owner_id=owner,
+                        project_id=pid, filename="provenance.json")
+        return {"asset_id": out_asset.id, **stats}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _write_json(path: Path, data: dict) -> Path:
+    path.write_text(json.dumps(data, indent=2, default=str))
+    return path
