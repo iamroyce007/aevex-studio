@@ -126,7 +126,7 @@ def dataset_report(dataset_id: str) -> dict:
             c["frames"] += len(frames)
             c["usable_frames"] += sum(1 for f in frames if f.quality >= 0.05)
             c["selected_frames"] += sum(1 for f in frames if (f.selected if f.selected is not None else f.auto_selected))
-            c["possible_other_person"] += sum(1 for f in frames if (f.identity_score or 1) < 0.25)
+            c["possible_other_person"] += sum(1 for f in frames if (f.identity_score or 1) < 0.5)
             split = items[r.id].split if r.id in items else None
             c[f"split_{split}"] += 1
             styling[r.styling] += 1

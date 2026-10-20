@@ -40,8 +40,11 @@ def _clusters(emb: np.ndarray, thr: float) -> np.ndarray:
     return labels
 
 
+FLAG_BELOW = 0.5  # similarity to the character anchor (a mean embedding), not a pairwise threshold
+
+
 def check_consistency(embeddings: np.ndarray, confirmed: np.ndarray | None = None, *,
-                      flag_below: float = 0.25) -> ConsistencyResult:
+                      flag_below: float = FLAG_BELOW) -> ConsistencyResult:
     if len(embeddings) == 0:
         return ConsistencyResult(None, np.zeros(0), np.zeros(0, np.int32), np.zeros(0, bool), "empty")
     emb = embeddings / (np.linalg.norm(embeddings, axis=1, keepdims=True) + 1e-8)
@@ -58,4 +61,9 @@ def check_consistency(embeddings: np.ndarray, confirmed: np.ndarray | None = Non
         method = "largest_cluster"
     anchor = anchor / (np.linalg.norm(anchor) + 1e-8)
     scores = emb @ anchor
-    return ConsistencyResult(anchor, scores, labels, scores < flag_below, method)
+    med = float(np.median(scores))
+    mad = float(np.median(np.abs(scores - med))) + 1e-3
+    outlier = scores < med - max(0.15, 4 * mad)
+    # Flag only when low in absolute terms AND an outlier for this character: ageing, makeup or lighting
+    # lower similarity too, so flagged frames go to human review rather than being dropped.
+    return ConsistencyResult(anchor, scores, labels, (scores < flag_below) & outlier, method)

@@ -20,7 +20,7 @@ class Candidate:
     review: str = "unreviewed"
 
 
-def select_frames(cands: list[Candidate], *, k: int = 24, min_quality: float = 0.05, min_identity: float = 0.25,
+def select_frames(cands: list[Candidate], *, k: int = 24, min_quality: float = 0.05, min_identity: float = 0.45,
                   frontal_share: float = 0.5) -> set[str]:
     """Choose up to ``k`` frames: manual picks first, then best quality per pose bin (frontal-weighted)."""
     chosen = {c.id for c in cands if c.manual is True}
@@ -62,5 +62,5 @@ def quality_report(cands: list[Candidate]) -> dict:
         "usable": int((q >= 0.05).sum()),
         "pose_bins": {f"{lo}..{hi}": sum(1 for c in cands if lo <= c.yaw < hi) for lo, hi in POSE_BINS},
         "identity_p10": round(float(np.percentile(ident, 10)), 4) if len(ident) else None,
-        "possible_other_person": int((ident < 0.25).sum()) if len(ident) else 0,
+        "possible_other_person": int((ident < 0.5).sum()) if len(ident) else 0,
     }
