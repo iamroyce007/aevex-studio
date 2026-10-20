@@ -1,0 +1,111 @@
+# Implementation plan
+
+The six AEVEX specifications are merged into one phased plan, executed in order. A phase is
+**done** only when its acceptance tests pass. Features that cannot work in a given environment
+(missing GPU, unlicensed weights) are shipped as clearly labelled *unavailable/experimental*, never
+as working.
+
+Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
+
+| Phase | Scope | Acceptance | Status |
+|---|---|---|---|
+| 0 | Repository research, architecture, licence matrix | `docs/REPOSITORY_EVALUATION.md`, `docs/ARCHITECTURE.md` | ✅ |
+| 1 | Media engine | `tests/test_media_engine.py` (41 tests) | ✅ |
+| 2 | Platform core: API, jobs, auth, audit | API end-to-end tests | 🔄 |
+| 3 | Face analysis | Real-footage analysis tests | ⏳ |
+| 4 | Characters, consent, references, datasets | Consent-enforcement + ranking tests | ⏳ |
+| 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests | ⏳ |
+| 6 | Facial firmness & geometry | Lip/eye landmark preservation tests | ⏳ |
+| 7 | Reference-guided de-aging (Mode A) | Metric report on test footage | ⏳ |
+| 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence regression test | ⏳ |
+| 9 | Voice engine | Timing/sync/pitch/formant tests | ⏳ |
+| 10 | CGI accessories | Pose-lock reprojection tests | ⏳ |
+| 11 | Editor UI | Browser walkthrough of every panel | ⏳ |
+| 12 | Evaluation, acceptance matrix, deployment | Evaluation reports, Compose up | ⏳ |
+
+## Phase details
+
+**1. Media engine.**
+- Ingests MP4/MOV/MKV/AVI/WebM/MPG/M4V/WMV/FLV/TS/M2TS/MXF/GIF, stills, image-sequence ZIPs and
+  audio files. Codecs: H.264/HEVC/AV1/VP8/VP9/ProRes/DNxHR.
+- Capability detection against the installed FFmpeg.
+- VFR timestamps preserved exactly; rotation applied once.
+- HDR10/HLG kept at 10-bit, or tone-mapped on request.
+- Interlaced sources are deinterlaced; audio channels are preserved.
+- Frame-exact proxies.
+- Export presets: MP4 H.264/H.265, WebM VP9/AV1, MOV ProRes/DNxHR, MKV FFV1.
+- Verified A/V sync for full exports and clips.
+
+**2. Platform core.**
+- Projects and uploads with validation; signed range-streaming URLs.
+- Celery/Redis jobs with progress and cancellation, plus an in-process fallback.
+- Users, tokens, project/character roles; audit log; encrypted sensitive storage.
+
+**3. Face analysis.**
+- MediaPipe 478 landmarks + blendshapes.
+- Multi-face tracking with identity association (SFace); scene cuts.
+- Head pose by solvePnP on the canonical mesh.
+- Hair/face/body-skin segmentation on head crops.
+- Region masks: face, under-eye sub-zones, folds, brows, lash lines, neck.
+
+**4. Characters and references.**
+- Character registry; the app works with zero characters.
+- Scoped consent records, enforced by the API and the workers.
+- Encrypted reference photo/video/voice upload.
+- Manifest-based dataset ingestion with provenance and session-grouped splits.
+- Reference frame extraction and quality ranking: size, sharpness, blur, exposure, occlusion,
+  expression, head angle.
+- Identity consistency within the character only.
+- Age groups from recording dates; manual review.
+
+**5. Deterministic face edits.** In spec priority order:
+1. Keyframe engine and mesh-anchored manual masks.
+2. Under-eye: bags, hollows, dark circles vs shadow separation, creases, crow's feet.
+3. Acne, pigmentation and scars (remove / reduce / preserve / enhance).
+4. Moles, warts and marks as persistent tracked features, with an identity-protect default.
+5. Eyebrows: density, colour, grey recolouring, shape and symmetry.
+6. Eyelashes: darkness, definition, density/length/curl strands.
+7. Skin, wrinkles, eyes, hair and neck from the core spec.
+8. Temporal stabilisation: flow-gated correction layer, landmark filtering.
+
+**6. Firmness and geometry.**
+- Texture side: folds, jowl shadows, volume by light.
+- Geometry side: an expression-aware, 3D-aware deformation field (cheek lift, jowls, jawline,
+  lower face, brow and lower eyelid), with lips, eyes and jaw motion preserved.
+
+**7. Reference-guided de-aging (Mode A).**
+- UV-space appearance transfer from age profiles, keeping current lighting and expressions.
+- Target-age interpolation between profiles.
+- Reference matching for under-eye, brows, marks and texture.
+
+**8. Isolation and training (Mode B).**
+- Immutable SHA-256-verified base models.
+- Character-scoped adapters with per-request adapter context; nothing is merged into base weights.
+- "Delete Character Model & Associated Data", with dependency preview.
+- Training scripts: manifests, leakage-free splits, checkpoints, early stopping, versioning.
+- Zero-influence regression test. It uses a labelled test-fixture model; actor training needs a
+  GPU, a licensed base model and training consent.
+
+**9. Voice.**
+- WORLD-vocoder DSP rejuvenation: pitch with contour preservation, formants, brightness,
+  breathiness, roughness/tremor, clarity.
+- VAD-gated processing with timing preserved exactly.
+- Optional dialogue separation.
+- Reference-guided parameter estimation; A/B preview.
+- Neural conversion only as a consent-gated isolated service.
+
+**10. CGI.**
+- Procedural glasses, sunglasses and hats, plus custom GLB import.
+- Pose-smoothed perspective rendering with head/face occlusion, shadows and reflections.
+
+**11. Editor.**
+- Viewer with before/after, face overlay, timeline and keyframes.
+- Panels: module inspectors, Advanced Face Details, Historical References, Voice Studio, Character
+  Library, Character Training, Model Management, Export and render queue.
+
+**12. Evaluation and deployment.**
+- Visual metrics: flicker, landmark stability, identity, sharpness, mask boundary, expression.
+- Audio metrics: intelligibility proxy, pitch/formant change, prosody correlation, A/V offset.
+- Human rating UI and an acceptance matrix (profiles, low light, fast motion, blinking, talking,
+  skin tones, facial hair, glasses).
+- Docker Compose (CPU and GPU) and final documentation.
