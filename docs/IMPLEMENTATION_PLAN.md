@@ -11,8 +11,8 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 |---|---|---|---|
 | 0 | Repository research, architecture, licence matrix | `docs/REPOSITORY_EVALUATION.md`, `docs/ARCHITECTURE.md` | ✅ |
 | 1 | Media engine | `tests/test_media_engine.py` (41 tests) | ✅ |
-| 2 | Platform core: API, jobs, auth, audit | API end-to-end tests | 🔄 |
-| 3 | Face analysis | Real-footage analysis tests | ⏳ |
+| 2 | Platform core: API, jobs, auth, audit | `tests/test_api_platform.py` + Celery/Redis run | ✅ |
+| 3 | Face analysis | Real-footage analysis tests | 🔄 |
 | 4 | Characters, consent, references, datasets | Consent-enforcement + ranking tests | ⏳ |
 | 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests | ⏳ |
 | 6 | Facial firmness & geometry | Lip/eye landmark preservation tests | ⏳ |
