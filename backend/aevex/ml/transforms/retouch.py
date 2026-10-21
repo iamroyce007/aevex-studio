@@ -56,7 +56,13 @@ def crease_depth(L: np.ndarray, iod: float, r_rel: float) -> np.ndarray:
     """Depth (L units) of elongated dark valleys of half-width ≈ r_rel·IOD; isotropic pores score ≈ 0."""
     r = r_rel * iod
     _, el = ops.hessian_ridges(L, max(r * 0.5, 0.7))
-    return ops.blackhat(L, r) * el
+    # real furrows are curved and cross each other (elongation ~0.3-0.6); only near-isotropic pits stay out
+    return ops.blackhat(L, r) * ops.smoothstep(el, 0.12, 0.5)
+
+
+def deep_crease_fill(L: np.ndarray, iod: float, scales=(0.012, 0.03, 0.06, 0.09)) -> np.ndarray:
+    """Valley fill across fine→deep furrow widths, combined by maximum (overlapping scales never overfill)."""
+    return np.maximum.reduce([crease_depth(L, iod, r) for r in scales])
 
 
 def ridge_height(L: np.ndarray, iod: float, r_rel: float) -> np.ndarray:
@@ -89,9 +95,10 @@ def smooth(L: np.ndarray, iod: float, amount: float, *, keep: np.ndarray | float
     return bd.join()
 
 
-def reinject_fine(L_new: np.ndarray, L_orig: np.ndarray, iod: float, share: float) -> np.ndarray:
-    """Replace ``share`` of the edited fine band by the original one (keeps real pores after fills)."""
-    if share <= 0:
+def reinject_fine(L_new: np.ndarray, L_orig: np.ndarray, iod: float, share: float | np.ndarray) -> np.ndarray:
+    """Replace ``share`` (scalar or per pixel) of the edited fine band by the original one (keeps real
+    pores after fills)."""
+    if np.isscalar(share) and share <= 0:
         return L_new
     s = 2 * SP * iod
     f_new, f_orig = L_new - ops.gauss(L_new, s), L_orig - ops.gauss(L_orig, s)

@@ -13,19 +13,21 @@ from aevex.ml.face import mesh as M
 from aevex.ml.geometry_deformation.field import GeometryPlan, solve, warp
 from aevex.pipeline.graph import FaceContext, Node, register_node
 
+MAX_DISP = 0.09  # hard cap on any pixel's displacement, in inter-ocular distances
+
 
 def plan_for(ctx: FaceContext) -> GeometryPlan:
     plan = ctx.extras.get("geometry_plan")
     if plan is None:
-        plan = GeometryPlan(max_disp=0.06 * ctx.iod)
+        plan = GeometryPlan(max_disp=MAX_DISP * ctx.iod)
         ctx.extras["geometry_plan"] = plan
     return plan
 
 
 def default_pins(ctx: FaceContext, plan: GeometryPlan) -> None:
     lm = ctx.lm
-    plan.pin(lm[M.R_EYE + M.L_EYE + [468, 473]], 0.035 * ctx.iod)
-    plan.pin(lm[M.LIPS_INNER], 0.03 * ctx.iod)
+    plan.pin(lm[M.R_EYE + M.L_EYE + [468, 473]], 0.045 * ctx.iod)
+    plan.pin(lm[M.LIPS_INNER], 0.045 * ctx.iod)
 
 
 def apply(ctx: FaceContext, p: dict) -> None:

@@ -68,10 +68,11 @@ def solve(plan: GeometryPlan, shape: tuple[int, int], step: int = 4) -> np.ndarr
         for p in pin.points:
             keep *= 1 - np.exp(-((gx - p[0]) ** 2 + (gy - p[1]) ** 2) / (2 * pin.sigma * pin.sigma))
         field_ *= keep[..., None]
-    if plan.max_disp > 0:
-        mag = np.linalg.norm(field_, axis=2, keepdims=True)
-        field_ *= np.minimum(1.0, plan.max_disp / np.maximum(mag, 1e-6))
-    return cv2.resize(field_, (w, h), interpolation=cv2.INTER_CUBIC)
+    out = cv2.resize(field_, (w, h), interpolation=cv2.INTER_CUBIC)
+    if plan.max_disp > 0:  # clamp at full resolution so cubic overshoot cannot exceed the cap
+        mag = np.linalg.norm(out, axis=2, keepdims=True)
+        out *= np.minimum(1.0, plan.max_disp / np.maximum(mag, 1e-6))
+    return out
 
 
 def warp(img: np.ndarray, disp: np.ndarray) -> np.ndarray:

@@ -109,30 +109,30 @@ def geometry(ctx: FaceContext, p: dict) -> None:
         out = -ex if side == "R" else ex
         k = vis[side]
         if v["cheek_lift"]:
-            plan.add(lm[CHEEK[side]], (up + 0.35 * out) * 0.05 * iod * v["cheek_lift"] * (1 - 0.5 * smile) * k, 0.22 * iod)
+            plan.add(lm[CHEEK[side]], (up + 0.35 * out) * 0.08 * iod * v["cheek_lift"] * (1 - 0.5 * smile) * k, 0.22 * iod)
         if v["jowls"]:
             pts = lm[M.R_JOWL if side == "R" else M.L_JOWL]
             inward = (centre - pts) / (np.linalg.norm(centre - pts, axis=1, keepdims=True) + 1e-6)
-            plan.add(pts, (0.6 * inward + 0.8 * up) * 0.055 * iod * v["jowls"] * k, 0.14 * iod)
+            plan.add(pts, (0.6 * inward + 0.8 * up) * 0.09 * iod * v["jowls"] * k, 0.19 * iod)
         if v["brow_lift"]:
             plan.add(lm[BROWS[side]], up * 0.035 * iod * v["brow_lift"] * k, 0.14 * iod)
         if v["contour_refinement"]:
             plan.add(lm[CONTOUR[side]], -out * 0.03 * iod * v["contour_refinement"] * k, 0.12 * iod)
     if v["jawline"]:  # tuck the soft tissue just below the jaw toward the jawline; the bone line stays
         jaw = lm[M.JAW[3:-3]]
-        plan.add(jaw + ey * 0.12 * iod, up * 0.045 * iod * v["jawline"], 0.10 * iod)
+        plan.add(jaw + ey * 0.12 * iod, up * 0.07 * iod * v["jawline"], 0.16 * iod)
     if v["lower_face"]:
-        plan.add(lm[[152, 148, 377, 176, 400, 58, 288, 172, 397]], up * 0.045 * iod * v["lower_face"] * (1 - 0.6 * jaw_open),
-                 0.25 * iod)
+        plan.add(lm[[152, 148, 377, 176, 400, 58, 288, 172, 397]], up * 0.055 * iod * v["lower_face"] * (1 - 0.6 * jaw_open),
+                 0.22 * iod)
     if v["double_chin"]:
         below = np.array([chin + ey * d * iod + ex * s * iod for d in (0.2, 0.35, 0.5) for s in (-0.25, 0.0, 0.25)])
-        plan.add(below, up * 0.08 * iod * v["double_chin"], 0.15 * iod)
+        plan.add(below, up * 0.12 * iod * v["double_chin"], 0.24 * iod)
     if v["neck_tightening"]:
         neck = np.array([chin + ey * d * iod + ex * s * iod for d in (0.7, 0.95, 1.2) for s in (-0.35, 0.0, 0.35)])
-        plan.add(neck, up * 0.04 * iod * v["neck_tightening"], 0.25 * iod)
+        plan.add(neck, up * 0.06 * iod * v["neck_tightening"], 0.25 * iod)
     # keep the mouth and nose where the performance put them
-    plan.pin(lm[M.LIPS_OUTER], 0.03 * iod)
-    plan.pin(lm[[1, 4, M.R_ALAR, M.L_ALAR, 98, 327]], 0.03 * iod)
+    plan.pin(lm[M.LIPS_OUTER], 0.055 * iod)
+    plan.pin(lm[[1, 4, M.R_ALAR, M.L_ALAR, 98, 327]], 0.05 * iod)
 
 
 features.register("firmness.texture", "available", "fold/jowl/hollow shading lift and loose-skin texture; pores re-injected")
