@@ -129,7 +129,16 @@ def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDoc
         t0 = float(analysis.frame_times[f0])
         t1 = float(analysis.frame_times[min(f1, analysis.frame_count - 1)]) + 1e-3
         clip = (t0, t1)
-    plan = plan_export(opts, info, source, clip=clip)
+    voice_report: dict = {}
+    voice_notes: list[str] = []
+    voice_tmp = None
+    override_audio = None
+    if opts.audio != "none" and info.audio and "voice" in doc.modules:
+        from aevex.pipeline.voice import process_audio_file
+
+        voice_tmp = Path(tempfile.mkdtemp(dir=get_settings().scratch_dir, prefix="voice-"))
+        override_audio, voice_report = process_audio_file(source, info, doc, voice_tmp / "dialogue.wav", clip=clip, notes=voice_notes)
+    plan = plan_export(opts, info, source, clip=clip, override_audio=override_audio)
     dec = FrameDecoder(source, info, depth=plan.process_depth, max_side=max_side,
                        start_time=clip[0] if clip else None, end_time=clip[1] if clip else None)
     editor = FrameEditor(analysis, doc, dec.width, dec.height, features)
@@ -148,11 +157,17 @@ def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDoc
                 on_progress(min(fr.index / max(total, 1), 0.99))
             yield Frame(fr.index, fr.pts, fr.time, out, fr.time_base)
 
-    written = encode_frames(plan, frames(), out_path, info=info, width=dec.width, height=dec.height,
-                            timeline_origin=clip[0] if clip else 0.0)
+    try:
+        written = encode_frames(plan, frames(), out_path, info=info, width=dec.width, height=dec.height,
+                                timeline_origin=clip[0] if clip else 0.0)
+    finally:
+        if voice_tmp is not None:
+            shutil.rmtree(voice_tmp, ignore_errors=True)
     ref_sim = editor.extras.get("identity_similarities") or []
     stats = {"frames": written, "frames_with_edits": edited_frames, "encoder": plan.video.encoder,
-             "notes": plan.notes + list(dict.fromkeys(editor.extras["notes"]))}
+             "notes": plan.notes + voice_notes + list(dict.fromkeys(editor.extras["notes"]))}
+    if voice_report:
+        stats["voice"] = {k: v for k, v in voice_report.items() if k != "regions"}
     if ref_sim:
         stats["identity_similarity"] = {"min": round(min(ref_sim), 4), "mean": round(sum(ref_sim) / len(ref_sim), 4)}
     return stats

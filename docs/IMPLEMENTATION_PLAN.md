@@ -18,7 +18,7 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 6 | Facial firmness & geometry | Lip/eye/nose pinning, fold-free field, locality (`tests/test_geometry.py`) | ✅ |
 | 7 | Reference-guided de-aging (Mode A) | Synthetic-profile infrastructure tests (`tests/test_reference_deaging.py`) | ✅ (experimental) |
 | 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence + concurrency + integrity tests (`tests/test_model_isolation.py`) | ✅ (infrastructure; test-fixture base only) |
-| 9 | Voice engine | Timing/sync/pitch/formant tests | ⏳ |
+| 9 | Voice engine | Timing/sync/pitch/formant/locality/consent tests (`tests/test_voice.py`) | ✅ (DSP; neural unavailable) |
 | 10 | CGI accessories | Pose-lock reprojection tests | ⏳ |
 | 11 | Editor UI | Browser walkthrough of every panel | ⏳ |
 | 12 | Evaluation, acceptance matrix, deployment | Evaluation reports, Compose up | ⏳ |
@@ -148,6 +148,22 @@ As built (`aevex/ml/adapters/`, `aevex/pipeline/training.py`, `aevex/api/models_
 - Optional dialogue separation.
 - Reference-guided parameter estimation; A/B preview.
 - Neural conversion only as a consent-gated isolated service.
+
+As built (`aevex/ml/voice/dsp.py`, `aevex/pipeline/voice.py`, `aevex/api/voice.py`):
+- **Speech handling:** WORLD (DIO + StoneMask, CheapTrick, D4C) runs on detected speech only. Pauses
+  are bit-identical and every segment keeps its exact sample length, so lip sync cannot drift.
+  Mono is processed as is, stereo through mid/side (side untouched), and multichannel on the
+  centre channel only.
+- **Controls:** pitch, formant warp, spectral tilt, aperiodicity, jitter/shimmer smoothing,
+  4–8 Hz tremor removal, presence clarity and loudness-envelope matching. Voice age is a macro over
+  these; intensity scales every change.
+- **Reference guidance:** parameters come from the character's voice references, analysed only
+  with `voice_reference` consent.
+- **Outputs:** an A/B preview endpoint, and renders mux the processed dialogue in place of the
+  original.
+- **Labels:** every response says this is DSP, not identity-preserving neural de-aging. Neural
+  conversion and dialogue separation report unavailable; a neural request leaves the audio
+  unchanged with a note.
 
 **10. CGI.**
 - Procedural glasses, sunglasses and hats, plus custom GLB import.

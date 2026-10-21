@@ -52,3 +52,12 @@ frontend/next-env.d.ts
 *.flac
 *.aiff
 *.m4a
+
+# Unlicensed/unconsented collections placed in the checkout stay out of git (and out of the pipeline)
+/RAJINI DATASET/
+/*.jpg
+/*.jpeg
+/*.png
+/*.avif
+/*.webp
+/*.heic
