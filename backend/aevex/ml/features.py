@@ -43,7 +43,6 @@ PLANNED: dict[str, str] = {
         "eyebrows.density", "eyebrows.shape", "eyebrows.color", "eyelashes.lashline", "eyelashes.strands",
         "firmness.texture", "geometry.deformation", "reference.deaging", "reference.micro_detail",
         "temporal.stabilizer", "temporal.scene_cuts", "voice.dsp", "voice.reference", "voice.separation",
-        "generative.refinement",
     )
 }
 
@@ -52,6 +51,7 @@ UNAVAILABLE: dict[str, str] = {
     "hair.density": "requires a validated generative model; none is integrated",
     "hair.hairline": "requires a validated generative model; none is integrated",
     "voice.neural_conversion": "no licensed voice-conversion model is installed in an isolated service",
+    "generative.refinement": "requires a validated, licensed generative refinement model in an isolated service; none is integrated",
 }
 
 

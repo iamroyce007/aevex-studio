@@ -182,4 +182,4 @@ for fid, note in (("skin_details.acne", "red spot-scale chroma map; texture-pres
     features.register(fid, "available", note)
 
 PROTECT_HOOKS.append(protect_hook)
-NODE = register_node(Node("skin_details", "skin_details", "appearance", apply, active=active))
+NODE = register_node(Node("skin_details", "skin_details", "appearance", apply, needs_segmentation=True, active=active))

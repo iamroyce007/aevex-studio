@@ -94,3 +94,89 @@ def test_every_control_has_an_operation_or_explicit_status():
     status = feature_status()
     missing = [f for f in all_features() if f not in status]
     assert not missing, f"controls without an implementation or explicit status: {missing}"
+
+
+def outside_share(ch, zone):
+    return (ch & (zone < 0.01)).sum() / max(ch.sum(), 1)
+
+
+def test_skin_retouch_stays_on_skin_and_keeps_pores(face):
+    from aevex.ml.imaging import ops
+    from aevex.ml.transforms import retouch
+
+    img, out, ctx = run(face, {"skin": {"params": {"smoothing": 80, "blemish_reduction": 60, "pore_preservation": 70,
+                                                    "highlight_preservation": 0}}})
+    ch = changed(img, out)
+    assert ch.sum() > 1000 and outside_share(ch, in_roi(ctx, ctx.mask("face_skin"))) < 0.02
+    # mid band (blemish scale) drops; fine band (pores) mostly survives
+    sel = ctx.mask("cheeks") > 0.8
+    L0, L1 = ops.bgr2lab(ctx.orig)[..., 0], ops.bgr2lab(ctx.work)[..., 0]
+    b0, b1 = retouch.split(L0, ctx.iod), retouch.split(L1, ctx.iod)
+    assert b1.mid[sel].std() < 0.6 * b0.mid[sel].std()
+    assert b1.fine[sel].std() > 0.6 * b0.fine[sel].std()
+
+
+def test_skin_tone_covers_face_and_neck_together(face):
+    img, out, ctx = run(face, {"skin": {"params": {"tone_warmth": 60, "tone_brightness": 30}}})
+    ch = changed(img, out)
+    zone = in_roi(ctx, np.maximum(ctx.mask("face_skin"), ctx.mask("neck")))
+    assert outside_share(ch, zone) < 0.02
+    assert (ch & (in_roi(ctx, ctx.mask("neck")) > 0.8)).sum() > 200  # the neck follows the face
+
+
+def test_wrinkle_reduction_is_regional_and_directional(face):
+    from aevex.ml.imaging import ops
+    from aevex.ml.transforms import retouch
+
+    def crease_energy(ctx, img_roi):
+        L = ops.bgr2lab(img_roi)[..., 0]
+        sel = ctx.mask("forehead") > 0.8
+        return float((retouch.crease_depth(L, ctx.iod, 0.012) + retouch.crease_depth(L, ctx.iod, 0.03))[sel].mean())
+
+    img, out, ctx = run(face, {"age": {"params": {"forehead": 90}}})
+    ch = changed(img, out)
+    assert ch.sum() > 300 and outside_share(ch, in_roi(ctx, ctx.mask("forehead"))) < 0.02
+    base = crease_energy(ctx, ctx.orig)
+    assert crease_energy(ctx, ctx.work) < 0.7 * base
+    _, _, older = run(face, {"age": {"params": {"overall": 70}}})
+    assert crease_energy(older, older.work) > base  # positive overall deepens existing lines
+
+
+def test_eye_edits_stay_in_the_eye_opening(face):
+    from aevex.ml.transforms.eyes import openness
+
+    img, out, ctx = run(face, {"eyes": {"params": {"iris_color": "#3a8f5a", "iris_color_strength": 90, "whitening": 70}}})
+    assert min(openness(ctx.lm, "R"), openness(ctx.lm, "L")) > 0.16
+    ch = changed(img, out)
+    assert ch.sum() > 100 and outside_share(ch, in_roi(ctx, ctx.mask("eyes"))) < 0.01
+    iris = in_roi(ctx, ctx.mask("iris")) > 0.5
+    assert (ch & iris).sum() > 0.3 * iris.sum()
+
+
+def test_eye_edits_fade_out_when_the_lid_closes(face):
+    img, ff, seg = face
+    lm = ff.landmarks.copy()
+    for up, lo in ((159, 145), (386, 374)):  # collapse both lid gaps to a blink
+        mid = (lm[up] + lm[lo]) / 2
+        lm[[up, lo]] = mid
+    blink = FaceFrame(ff.frame_index, ff.track, lm, ff.blendshapes)
+    out, ctx = process_face(img, blink, EditDocument.model_validate(
+        {"modules": {"eyes": {"params": {"iris_color_strength": 100, "whitening": 100}}}}), seg)
+    assert changed(img, out).sum() == 0
+
+
+def test_hair_edits_stay_on_hair(face):
+    img, out, ctx = run(face, {"hair": {"params": {"color": "#3b2a1f", "color_strength": 80, "grey_intensity": -60}}})
+    ch = changed(img, out)
+    hair = in_roi(ctx, ctx.mask("hair"))
+    assert ch.sum() > 2000 and outside_share(ch, hair) < 0.01
+    skin = in_roi(ctx, ctx.mask("face_skin")) > 0.8
+    assert (ch & skin).sum() / max(skin.sum(), 1) < 0.02
+
+
+def test_neck_retouch_stays_below_the_jaw(face):
+    img, out, ctx = run(face, {"neck": {"params": {"wrinkle_reduction": 90, "smoothing": 70}}})
+    ch = changed(img, out)
+    assert ch.sum() > 200 and outside_share(ch, in_roi(ctx, ctx.mask("neck"))) < 0.01
+    _, out0, _ = run(face, {"neck": {"params": {"wrinkle_reduction": 90, "rejuvenation": 0}}})
+    assert changed(img, out0).sum() == 0  # rejuvenation is the master intensity

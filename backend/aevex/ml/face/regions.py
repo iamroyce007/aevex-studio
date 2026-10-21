@@ -397,11 +397,18 @@ class FaceRegions:
 
     @cached_property
     def hair(self) -> np.ndarray:
+        """Hair connected to this person's head: segments touching the head zone are kept whole (long
+        hair past the shoulders stays), other people's hair elsewhere in the crop is dropped."""
         hp = self.seg_channel("hair")
         if hp is None:
             return self.blank()
-        m = np.clip((hp - 0.25) / 0.5, 0, 1) * self.head_zone
-        return np.clip(m - self.dilate(self.eyes, 0.05), 0, 1)
+        m = np.clip((hp - 0.25) / 0.5, 0, 1)
+        n, labels = cv2.connectedComponents((hp > 0.4).astype(np.uint8), connectivity=8)
+        core = self.head_zone > 0.5
+        keep = np.zeros(n, bool)
+        keep[np.unique(labels[core & (labels > 0)])] = True
+        attached = self.soften(self.dilate(keep[labels].astype(np.float32), 0.04), 0.02)
+        return np.clip(m * np.maximum(attached, self.head_zone) - self.dilate(self.eyes, 0.05), 0, 1)
 
     @cached_property
     def below_jaw(self) -> np.ndarray:
