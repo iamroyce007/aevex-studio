@@ -20,7 +20,7 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence + concurrency + integrity tests (`tests/test_model_isolation.py`) | ✅ (infrastructure; test-fixture base only) |
 | 9 | Voice engine | Timing/sync/pitch/formant/locality/consent tests (`tests/test_voice.py`) | ✅ (DSP; neural unavailable) |
 | 10 | CGI accessories | Pose-lock reprojection tests | ⏳ |
-| 11 | Editor UI | Browser walkthrough of every panel | ⏳ |
+| 11 | Editor UI | Browser walkthrough of every panel | 🔄 core editor live (`frontend/`) |
 | 12 | Evaluation, acceptance matrix, deployment | Evaluation reports, Compose up | ⏳ |
 
 ## Phase details
@@ -173,6 +173,21 @@ As built (`aevex/ml/voice/dsp.py`, `aevex/pipeline/voice.py`, `aevex/api/voice.p
 - Viewer with before/after, face overlay, timeline and keyframes.
 - Panels: module inspectors, Advanced Face Details, Historical References, Voice Studio, Character
   Library, Character Training, Model Management, Export and render queue.
+
+Status (core editor, `frontend/`, Next.js 15 + Tailwind 4 + Zustand + TanStack Query + Radix):
+- **Done:**
+  - Upload with progress, and ingest/analysis status.
+  - Live server-rendered before/after/split/mask preview with frame scrubbing.
+  - Face-track selection and presets.
+  - Every module's controls generated from the control registry, with feature status and reasons
+    and per-control/per-module reset.
+  - Autosaved edit document.
+  - Preview and full renders with progress, playable/downloadable results and original audio.
+- **Next:**
+  - keyframe lanes, face-mesh overlay, manual mask painting and the marks list;
+  - Characters / consent / rights / references and Model Management screens;
+  - voice A/B player;
+  - the Face Geometry panel (chin/cheekbone editor spec).
 
 **12. Evaluation and deployment.**
 - Visual metrics: flicker, landmark stability, identity, sharpness, mask boundary, expression.
