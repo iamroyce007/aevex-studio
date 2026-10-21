@@ -24,7 +24,7 @@ interface EditorState {
   doc: EditDoc;
   dirty: boolean;
   frame: number;
-  view: "after" | "before" | "split" | "masks" | "mesh";
+  view: "after" | "before" | "split" | "masks" | "mesh" | "compare" | "side";
   setDoc: (d: EditDoc) => void;
   setParam: (m: string, k: string, v: Stored, side?: Side) => void;
   resetParam: (m: string, k: string, side?: Side) => void;
@@ -44,7 +44,7 @@ export const useEditor = create<EditorState>((set) => ({
   doc: { modules: {} },
   dirty: false,
   frame: 0,
-  view: "split",
+  view: "compare",
   setDoc: (doc) => set({ doc: { ...doc, modules: doc.modules ?? {} }, dirty: false }),
   setParam: (m, k, v, side = "both") =>
     set((s) => {
