@@ -98,8 +98,11 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
                 out = visualize(out, regions, names)
             else:
                 out, ctx = process_face(out, face, doc, seg, extras=dict(extras))
+                from aevex.pipeline.graph import has_stage_work
+
                 for stage in ("geometry", "cgi"):
-                    out, _ = process_face(out, face, doc, seg, extras=dict(extras), stages=(stage,))
+                    if has_stage_work(doc, stage):
+                        out, _ = process_face(out, face, doc, seg, extras=dict(extras), stages=(stage,))
                 notes.extend(ctx.applied)
     if body.view == "split":
         mid = w // 2

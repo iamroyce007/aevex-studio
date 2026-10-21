@@ -99,7 +99,7 @@ class FrameEditor:
             edited, ctx = process_face(out, face, self.doc, seg, extras=extras)
             if stabilise and self.temporal_strength > 0:
                 edited = self.correction.stabilise(track, out, edited, ctx)
-            if ctx.geometry or self._has_stage("geometry"):
+            if self._has_stage("geometry"):
                 edited, ctx = process_face(edited, face, self.doc, seg, extras=extras, stages=("geometry",))
             if self._has_stage("cgi"):
                 edited, _ = process_face(edited, face, self.doc, seg, extras=extras, stages=("cgi",))
@@ -108,9 +108,9 @@ class FrameEditor:
         return out, contexts
 
     def _has_stage(self, stage: str) -> bool:
-        from aevex.pipeline.graph import nodes_for
+        from aevex.pipeline.graph import has_stage_work
 
-        return bool(nodes_for(self.doc, stage))
+        return has_stage_work(self.doc, stage)
 
 
 def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDocument, opts: ExportOptions, out_path: Path, *,

@@ -41,12 +41,14 @@ class Node:
     needs_segmentation: bool = False
     active: Callable[[dict], bool] = lambda p: True
     sided: bool = False
+    always: bool = False  # runs whenever its stage runs (e.g. the geometry solver), independent of doc modules
 
 
 NODES: list[Node] = []
 ORDER = [
     "skin_details", "marks", "under_eye", "age", "skin", "reference", "neck", "eyes", "eyebrows", "eyelashes", "hair",
-    "firmness_texture", "geometry", "accessories",
+    "firmness_texture", "eyebrows_shape", "under_eye_geometry", "firmness_geometry", "reference_geometry", "geometry",
+    "accessories",
 ]
 
 
@@ -129,6 +131,9 @@ def nodes_for(doc: EditDocument, stage: str = "appearance") -> list[Node]:
     for n in NODES:
         if n.stage != stage:
             continue
+        if n.always:
+            out.append(n)
+            continue
         state = doc.modules.get(n.module)
         if state is None or not state.enabled:
             if n.module not in ("marks",) or not doc.features:
@@ -139,6 +144,11 @@ def nodes_for(doc: EditDocument, stage: str = "appearance") -> list[Node]:
 
 def needs_segmentation(doc: EditDocument) -> bool:
     return any(n.needs_segmentation for n in nodes_for(doc, "appearance") + nodes_for(doc, "geometry"))
+
+
+def has_stage_work(doc: EditDocument, stage: str) -> bool:
+    """True when a non-'always' node of ``stage`` is enabled (an always-node alone has nothing to do)."""
+    return any(not n.always for n in nodes_for(doc, stage))
 
 
 def process_face(frame: np.ndarray, face: FaceFrame, doc: EditDocument, seg: Segmentation | None = None,
