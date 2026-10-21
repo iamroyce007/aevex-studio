@@ -67,8 +67,15 @@ def apply(ctx: FaceContext, p: dict) -> None:
     L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
     target = retouch.hex_to_lab(str(p.get("iris_color") or "#4a7bd0"))
     commit = np.zeros(L.shape, np.float32)
+    # a far eye hidden behind the nose still gets (predicted) landmarks: never paint it onto the nose
+    from aevex.ml.eyelashes.node import occlusion_mask
+
+    visible = occlusion_mask(ctx)[y0:y1, x0:x1]
+    widths = {"R": float(np.linalg.norm(ctx.lm[33] - ctx.lm[133])), "L": float(np.linalg.norm(ctx.lm[263] - ctx.lm[362]))}
+    wmax = max(widths.values()) + 1e-6
     for side in ("R", "L"):
         gate = float(ops.smoothstep(np.float32(openness(ctx.lm, side)), 0.08, 0.16))
+        gate *= float(ops.smoothstep(np.float32(widths[side] / wmax), 0.55, 0.7))  # strongly turned-away eye
         if gate <= 0:
             continue
         parts = _iris_parts(ctx, box, side, L)
@@ -117,7 +124,7 @@ def apply(ctx: FaceContext, p: dict) -> None:
         zone = zone_full[y0:y1, x0:x1]
         L = L + (L - ops.gauss(L, 0.008 * iod)) * 0.8 * v["refinement"] * zone
         commit = np.maximum(commit, zone)
-    ctx.commit(ops.lab2bgr(np.dstack([L, a, b])), commit, box)
+    ctx.commit(ops.lab2bgr(np.dstack([L, a, b])), commit * visible, box)
 
 
 features.register("eyes.iris", "available", "iris recolour/brightness with pupil and specular exclusion, lid-occluded, blink-gated")

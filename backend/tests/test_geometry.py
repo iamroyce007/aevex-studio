@@ -101,3 +101,21 @@ def test_firmness_texture_is_local_to_its_regions(face):
     lips = np.zeros_like(zone)
     lips[y0:y1, x0:x1] = ctx.mask("lips")
     assert (ch & (lips > 0.5)).sum() < 0.01 * (lips > 0.5).sum()  # only soft-edge spill at the lip border
+
+
+def test_eye_edits_never_paint_a_hidden_far_eye_onto_the_nose(face):
+    """Turned head: the far eye is behind the nose; its predicted iris must not be painted there."""
+    import cv2
+
+    img = face[0]
+    out, ctx = run(face, {"eyes": {"params": {"iris_color": "#4a7bd0", "iris_color_strength": 100, "whitening": 100}}},
+                   stages=("appearance",))
+    ch = np.abs(out.astype(np.int16) - img.astype(np.int16)).max(axis=2) > 2
+    lm = face[1].landmarks[:, :2]
+    nose = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillConvexPoly(nose, cv2.convexHull(lm[[168, 6, 197, 195, 5, 4, 45, 275, 129, 358, 98, 327]].astype(np.int32)), 1)
+    assert (ch & (nose > 0)).sum() == 0
+    near_eye = M.R_EYE if np.linalg.norm(lm[33] - lm[133]) > np.linalg.norm(lm[263] - lm[362]) else M.L_EYE
+    zone = np.zeros(img.shape[:2], np.uint8)
+    cv2.fillPoly(zone, [lm[near_eye].astype(np.int32)], 1)
+    assert (ch & (zone > 0)).sum() > 20  # the visible eye is still edited

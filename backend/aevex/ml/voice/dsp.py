@@ -141,6 +141,12 @@ def _band(x: np.ndarray, lo: float, hi: float, rate: float) -> np.ndarray:
     return signal.filtfilt(b, a, x, padlen=min(3 * max(len(a), len(b)), len(x) - 1))
 
 
+def _tremor_band(lf: np.ndarray, rate: float) -> np.ndarray:
+    """4–8 Hz component of a log-f0 run. Frame-level pitch-tracker spikes are median-filtered out first
+    and the result is bounded, so removing it never injects artefacts."""
+    return np.clip(_band(signal.medfilt(lf, 5), 4.0, 8.0, rate), -0.06, 0.06)
+
+
 def modify(f0: np.ndarray, sp: np.ndarray, ap: np.ndarray, fs: int, vp: VoiceParams, seed: int = 0
            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     vp = vp.scaled()
@@ -159,7 +165,7 @@ def modify(f0: np.ndarray, sp: np.ndarray, ap: np.ndarray, fs: int, vp: VoicePar
             lf = lf + abs(r) * 0.012 * signal.savgol_filter(rng.normal(0, 1, b - a), min(5, (b - a) // 2 * 2 + 1) if b - a >= 5 else 1, 1) \
                 if b - a >= 5 else lf
         if t > 0 and b - a >= 80:
-            lf = lf - t * _band(lf, 4.0, 8.0, rate)
+            lf = lf - t * _tremor_band(lf, rate)
         elif t < 0:
             lf = lf + abs(t) * 0.02 * np.sin(2 * np.pi * 5.5 * np.arange(b - a) / rate)
         f0[a:b] = np.exp(lf)
@@ -286,9 +292,7 @@ def voice_stats(x: np.ndarray, fs: int, max_s: float = 60.0) -> dict:
                 le = np.log(sp[a:b].sum(1) + 1e-12)
                 shim.append(float(np.mean(np.abs(np.diff(le)))))
             if b - a >= 80:
-                lf = np.log(f0[a:b])
-                tb = _band(lf, 4.0, 8.0, rate)
-                trem.append(float(np.std(tb)))
+                trem.append(float(np.std(_tremor_band(np.log(f0[a:b]), rate))))
     if not f0s:
         return {}
     allf = np.concatenate(f0s)
