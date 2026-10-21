@@ -7,8 +7,10 @@ import { useEditor } from "@/lib/store";
 import { STROKE_COLOR } from "./BrushBar";
 
 /** Centre viewer: server-rendered frame, client-side compare/side-by-side, brush painting and overlays. */
-export default function Viewport({ projectId, analysis, iodFrac }: { projectId: string; analysis: Analysis; iodFrac: number }) {
-  const { doc, frame, view, tool, peek, overlays, brush, addMask } = useEditor();
+export interface Playback { originalUrl: string | null; url: string | null; fresh: boolean; rendering: boolean; progress: number; error: string | null; render: () => void }
+
+export default function Viewport({ projectId, analysis, iodFrac, playback }: { projectId: string; analysis: Analysis; iodFrac: number; playback: Playback }) {
+  const { doc, frame, view, tool, peek, overlays, brush, addMask, playing, setPlaying, setFrame } = useEditor();
   const mode = view === "split" ? "compare" : view;
   const paired = mode === "compare" || mode === "side" || peek;
   const [img, setImg] = useState<string | null>(null);
@@ -27,6 +29,7 @@ export default function Viewport({ projectId, analysis, iodFrac }: { projectId: 
   const ctrl = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (playing) return;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
       ctrl.current?.abort();
@@ -46,17 +49,17 @@ export default function Viewport({ projectId, analysis, iodFrac }: { projectId: 
       }
     }, 200);
     return () => { if (timer.current) clearTimeout(timer.current); };
-  }, [projectId, doc, frame, mode]);
+  }, [projectId, doc, frame, mode, playing]);
 
   useEffect(() => {
-    if (!paired) return;
+    if (!paired || playing) return;
     const hit = beforeCache.current.get(frame);
     if (hit) { setBefore(hit); return; }
     let live = true;
     previewFrame(projectId, { frame, view: "before", document: { modules: {} }, max_side: 1280 })
       .then((r) => { beforeCache.current.set(frame, r.url); if (live) setBefore(r.url); }).catch(() => {});
     return () => { live = false; };
-  }, [projectId, frame, paired]);
+  }, [projectId, frame, paired, playing]);
 
   useEffect(() => {
     const el = box.current;
@@ -64,7 +67,46 @@ export default function Viewport({ projectId, analysis, iodFrac }: { projectId: 
     const ro = new ResizeObserver(() => setBoxW(el.getBoundingClientRect().width || 1));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [img, mode]);
+  }, [img, mode, playing]);
+
+  // ---- playback: the edited preview render ("after") and the original proxy ("before"), kept in sync
+  const afterRef = useRef<HTMLVideoElement>(null);
+  const beforeRef = useRef<HTMLVideoElement>(null);
+  const editedUrl = playback.url && playback.fresh ? playback.url : null;
+  const afterSrc = mode === "before" ? playback.originalUrl : editedUrl ?? playback.originalUrl;
+  const showBeforeVideo = !!editedUrl && (mode === "compare" || mode === "side");
+  useEffect(() => {
+    const master = afterRef.current;
+    const slave = showBeforeVideo ? beforeRef.current : null;
+    if (!playing || !master) {
+      master?.pause();
+      slave?.pause();
+      return;
+    }
+    const t0 = analysis.frame_times[useEditor.getState().frame] ?? 0;
+    master.currentTime = t0;
+    if (slave) slave.currentTime = t0;
+    master.play().catch(() => setPlaying(false));
+    slave?.play().catch(() => {});
+    let raf = 0;
+    let last = 0;
+    const times = analysis.frame_times;
+    const tick = (now: number) => {
+      const t = master.currentTime;
+      if (slave && Math.abs(slave.currentTime - t) > 0.05) slave.currentTime = t;
+      if (now - last > 80) {  // move the playhead ~12 times a second
+        last = now;
+        let lo = 0, hi = times.length - 1;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (times[mid] <= t + 1e-3) lo = mid; else hi = mid - 1; }
+        if (lo !== useEditor.getState().frame) setFrame(lo);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const end = () => setPlaying(false);
+    master.addEventListener("ended", end);
+    return () => { cancelAnimationFrame(raf); master.removeEventListener("ended", end); master.pause(); slave?.pause(); };
+  }, [playing, afterSrc, showBeforeVideo, analysis.frame_times, setFrame, setPlaying]);
 
   const marks = useQuery({ queryKey: ["marks", projectId, frame], enabled: overlays.marks,
                            queryFn: () => api<Mark[]>(`/projects/${projectId}/marks?frame=${frame}`) });
@@ -93,7 +135,36 @@ export default function Viewport({ projectId, analysis, iodFrac }: { projectId: 
 
   return (
     <div className="flex-1 min-h-0 relative bg-ink flex items-center justify-center overflow-hidden p-3 gap-3" style={{ containerType: "size" }}>
-      {mode === "side" && !peek ? (
+      {playing && afterSrc ? (
+        mode === "side" && showBeforeVideo ? (
+          <>
+            <figure className="relative h-full flex-1 min-w-0 flex items-center justify-center">
+              <video ref={beforeRef} src={playback.originalUrl ?? undefined} muted playsInline className="max-w-full max-h-full" />
+              <figcaption className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80">Before</figcaption>
+            </figure>
+            <figure className="relative h-full flex-1 min-w-0 flex items-center justify-center">
+              <video ref={afterRef} src={afterSrc} playsInline className="max-w-full max-h-full" />
+              <figcaption className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80">After</figcaption>
+            </figure>
+          </>
+        ) : (
+          <div ref={box} className="relative select-none" style={{ aspectRatio: `${analysis.width} / ${analysis.height}`, width: `min(100cqw - 24px, calc((100cqh - 24px) * ${analysis.width / analysis.height}))` }}
+               onPointerDown={(e) => { if (mode === "compare" && showBeforeVideo) { (e.currentTarget as Element).setPointerCapture(e.pointerId); setDragging(true); setSplitX(norm(e.clientX, e.clientY)[0]); } }}
+               onPointerMove={(e) => { if (dragging) setSplitX(norm(e.clientX, e.clientY)[0]); }}
+               onPointerUp={() => setDragging(false)} onPointerCancel={() => setDragging(false)} onLostPointerCapture={() => setDragging(false)}>
+            <video ref={afterRef} src={afterSrc} playsInline className="absolute inset-0 w-full h-full object-contain" />
+            {showBeforeVideo && mode === "compare" && (
+              <>
+                <video ref={beforeRef} src={playback.originalUrl ?? undefined} muted playsInline className="absolute inset-0 w-full h-full object-contain"
+                       style={{ clipPath: `inset(0 ${(1 - splitX) * 100}% 0 0)` }} />
+                <div className="absolute top-0 bottom-0 w-px bg-white pointer-events-none" style={{ left: `${splitX * 100}%` }} />
+                <span className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80 pointer-events-none">Before</span>
+                <span className="absolute top-2 right-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80 pointer-events-none">After</span>
+              </>
+            )}
+          </div>
+        )
+      ) : mode === "side" && !peek ? (
         [["Before", before], ["After", img]].map(([label, src]) => (
           <figure key={label as string} className="relative h-full flex-1 min-w-0 flex items-center justify-center">
             {src && <img src={src as string} alt={label as string} className="max-w-full max-h-full object-contain" draggable={false} />}
@@ -115,6 +186,8 @@ export default function Viewport({ projectId, analysis, iodFrac }: { projectId: 
                else if (dragging) setSplitX(p[0]);
              }}
              onPointerUp={() => { if (painting) finish(); setDragging(false); }}
+             onPointerCancel={() => { setDrawing(null); setDragging(false); }}
+             onLostPointerCapture={() => setDragging(false)}
              onPointerLeave={() => setCursor(null)}
              onKeyDown={(e) => { if (mode === "compare" && e.key === "ArrowUp") setSplitX((x) => Math.min(x + 0.05, 1)); if (mode === "compare" && e.key === "ArrowDown") setSplitX((x) => Math.max(x - 0.05, 0)); }}>
           <img src={img} alt="Edited frame" className={`absolute inset-0 w-full h-full object-contain ${busy ? "opacity-90" : ""}`} draggable={false} />
@@ -159,6 +232,19 @@ export default function Viewport({ projectId, analysis, iodFrac }: { projectId: 
         <span>{busy ? "Rendering preview…" : notes ? `Applied: ${notes.replaceAll(",", ", ")}` : ""}</span>
         {painting && <span>Paint on the face · [ ] size · E eraser · ⌘Z undo</span>}
       </div>
+      {(playing || playback.rendering) && mode !== "before" && !editedUrl && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-md bg-panel/95 border border-line px-3 py-2 text-[12px] shadow">
+          {playback.rendering ? (
+            <span className="num">Rendering a preview of your edits… {Math.round(playback.progress * 100)}%</span>
+          ) : (
+            <>
+              <span>{playback.url ? "Your edits changed since the last preview. Playing the original." : "Playing the original. Render a preview to play your edits."}</span>
+              <button onClick={playback.render} className="px-2.5 py-1 rounded bg-accent text-ink font-medium">Render preview</button>
+            </>
+          )}
+        </div>
+      )}
+      {playback.error && <div className="absolute top-14 left-3 right-3 text-xs text-bad bg-ink/90 p-2 rounded">{playback.error}</div>}
       {err && <div className="absolute top-3 left-3 right-3 text-xs text-bad bg-ink/90 p-2 rounded">{err}</div>}
     </div>
   );

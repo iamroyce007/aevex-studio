@@ -39,6 +39,7 @@ interface EditorState {
   view: View;
   tool: Tool;
   peek: boolean;
+  playing: boolean;
   overlays: { marks: boolean };
   brush: { effect: BrushEffect; size: number; strength: number; feather: number };
   setDoc: (d: EditDoc) => void;
@@ -58,6 +59,7 @@ interface EditorState {
   setView: (v: View) => void;
   setTool: (t: Tool) => void;
   setPeek: (p: boolean) => void;
+  setPlaying: (p: boolean) => void;
   toggleOverlay: (k: "marks") => void;
   setBrush: (b: Partial<EditorState["brush"]>) => void;
   markSaved: () => void;
@@ -87,6 +89,7 @@ export const useEditor = create<EditorState>((set, get) => {
     view: "compare",
     tool: "view",
     peek: false,
+    playing: false,
     overlays: { marks: false },
     brush: { effect: "smooth", size: 0.08, strength: 70, feather: 0.5 },
     setDoc: (doc) => set({ doc: { ...doc, modules: doc.modules ?? {} }, dirty: false, past: [], future: [] }),
@@ -141,6 +144,7 @@ export const useEditor = create<EditorState>((set, get) => {
     setView: (view) => set({ view }),
     setTool: (tool) => set({ tool }),
     setPeek: (peek) => set({ peek }),
+    setPlaying: (playing) => set({ playing }),
     toggleOverlay: (k) => set((s) => ({ overlays: { ...s.overlays, [k]: !s.overlays[k] } })),
     setBrush: (b) => set((s) => ({ brush: { ...s.brush, ...b } })),
     markSaved: () => set({ dirty: false }),

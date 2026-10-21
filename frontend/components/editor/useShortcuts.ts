@@ -16,6 +16,8 @@ export function useShortcuts(frameCount: number) {
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) s.redo(); else s.undo(); return; }
       if (mod) return;
+      if (e.key === " ") { e.preventDefault(); s.setPlaying(!s.playing); return; }
+      if (s.playing && (e.key === "ArrowLeft" || e.key === "ArrowRight")) s.setPlaying(false);
       switch (e.key) {
         case "v": case "V": s.setTool("view"); break;
         case "b": case "B": s.setTool("brush"); break;

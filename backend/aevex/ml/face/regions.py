@@ -286,12 +286,12 @@ class FaceRegions:
 
     @cached_property
     def orbital_contour(self) -> np.ndarray:  # lower orbital rim shadow band
-        m = np.maximum(self._ue(0.45, 0.8, "R", ext_out=0.3), self._ue(0.45, 0.8, "L", ext_out=0.3))
+        m = np.maximum(self._ue(0.45, 0.9, "R", ext_out=0.3), self._ue(0.45, 0.9, "L", ext_out=0.3))
         return m * self.face_skin_soft
 
     @cached_property
     def under_eye(self) -> np.ndarray:  # full infraorbital zone (dark circles, pigment)
-        m = np.maximum(self._ue(0.06, 0.75, "R", ext_out=0.25, soft=0.07), self._ue(0.06, 0.75, "L", ext_out=0.25, soft=0.07))
+        m = np.maximum(self._ue(0.06, 0.85, "R", ext_out=0.25, soft=0.07), self._ue(0.06, 0.85, "L", ext_out=0.25, soft=0.07))
         return m * self.face_skin_soft
 
     @cached_property

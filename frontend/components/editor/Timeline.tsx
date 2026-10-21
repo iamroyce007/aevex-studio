@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronFirst, ChevronLast, StepBack, StepForward } from "lucide-react";
+import { ChevronFirst, ChevronLast, Pause, Play, StepBack, StepForward } from "lucide-react";
 import { useMemo } from "react";
 import type { Analysis } from "@/lib/api";
 import { keyFrames } from "@/lib/keyframes";
@@ -12,8 +12,9 @@ function timecode(t: number) {
   return `${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
 }
 
-export default function Timeline({ analysis }: { analysis: Analysis }) {
-  const { frame, setFrame, doc } = useEditor();
+export default function Timeline({ analysis, onRender, renderState }: { analysis: Analysis; onRender: () => void; renderState: string }) {
+  const { frame, setFrame: rawSetFrame, doc, playing, setPlaying } = useEditor();
+  const setFrame = (f: number) => { if (playing) setPlaying(false); rawSetFrame(f); };
   const n = Math.max(analysis.frame_count - 1, 1);
   const keys = useMemo(() => keyFrames(doc as never), [doc]);
   const strokeFrames = useMemo(() => [...new Set((doc.modules.brush?.masks ?? []).map((s) => s.frame))], [doc]);
@@ -24,14 +25,21 @@ export default function Timeline({ analysis }: { analysis: Analysis }) {
   const btn = "p-1 rounded text-mute hover:text-text disabled:opacity-30";
   return (
     <div className="shrink-0 border-t border-line bg-panel px-3 pt-2 pb-2.5">
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-1 whitespace-nowrap">
         <button className={btn} onClick={() => setFrame(prevKey ?? 0)} title="Previous keyframe" aria-label="Previous keyframe"><ChevronFirst size={15} /></button>
         <button className={btn} onClick={() => setFrame(Math.max(frame - 1, 0))} title="Previous frame (←)" aria-label="Previous frame"><StepBack size={15} /></button>
+        <button onClick={() => setPlaying(!playing)} title={playing ? "Pause (space)" : "Play (space)"} aria-label={playing ? "Pause" : "Play"}
+                className="mx-0.5 w-8 h-8 rounded-full bg-accent text-ink flex items-center justify-center hover:brightness-110">
+          {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" className="ml-0.5" />}
+        </button>
         <button className={btn} onClick={() => setFrame(Math.min(frame + 1, n))} title="Next frame (→)" aria-label="Next frame"><StepForward size={15} /></button>
         <button className={btn} onClick={() => setFrame(nextKey ?? n)} title="Next keyframe" aria-label="Next keyframe"><ChevronLast size={15} /></button>
         <span className="num ml-2 text-[13px]">{timecode(analysis.frame_times[frame] ?? 0)}</span>
-        <span className="num ml-2 text-[11px] text-mute">frame {frame} of {analysis.frame_count}</span>
-        <span className="ml-auto text-[11px] text-mute flex items-center gap-3">
+        <span className="num ml-2 text-[11px] text-mute hidden md:inline">frame {frame} of {analysis.frame_count}</span>
+        <button onClick={onRender} className="ml-3 px-2 py-1 rounded bg-panel-2 text-[11px] text-mute hover:text-text shrink-0" title="Render a playable preview of your edits">
+          {renderState}
+        </button>
+        <span className="ml-auto text-[11px] text-mute hidden xl:flex items-center gap-3">
           <span className="flex items-center gap-1"><i className="inline-block w-1.5 h-3 bg-line" /> shot cut</span>
           <span className="flex items-center gap-1"><i className="text-accent not-italic">◆</i> keyframe</span>
           <span className="flex items-center gap-1"><i className="inline-block w-1.5 h-1.5 rounded-full bg-text" /> brush stroke</span>

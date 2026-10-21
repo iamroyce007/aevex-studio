@@ -8,6 +8,7 @@ import Inspector from "@/components/editor/Inspector";
 import Timeline from "@/components/editor/Timeline";
 import ToolRail from "@/components/editor/ToolRail";
 import TopBar from "@/components/editor/TopBar";
+import { usePreviewRender } from "@/components/editor/usePreviewRender";
 import { useShortcuts } from "@/components/editor/useShortcuts";
 import Viewport from "@/components/editor/Viewport";
 import GenerativePanel from "@/components/GenerativePanel";
@@ -15,7 +16,7 @@ import MarksPanel from "@/components/MarksPanel";
 import RenderPanel from "@/components/RenderPanel";
 import RightsPanel from "@/components/RightsPanel";
 import VoicePanel from "@/components/VoicePanel";
-import { type Analysis, api, type Project, type Registry } from "@/lib/api";
+import { abs, type Analysis, api, type Project, type Registry } from "@/lib/api";
 import { useEditor } from "@/lib/store";
 
 export default function EditorPage({ params }: { params: Promise<{ id: string }> }) {
@@ -34,6 +35,7 @@ export default function EditorPage({ params }: { params: Promise<{ id: string }>
   const [tab, setTab] = useState("look");
   const [rightsOpen, setRightsOpen] = useState(false);
   useShortcuts(analysis.data?.frame_count ?? 1);
+  const preview = usePreviewRender(id);
 
   useEffect(() => {
     // only ever start from a document fetched now: a cached copy could be older than the saved one
@@ -95,9 +97,13 @@ export default function EditorPage({ params }: { params: Promise<{ id: string }>
         <ToolRail />
         <div className="flex-1 min-w-0 flex flex-col">
           {tool === "brush" && <BrushBar />}
-          {a && tracks.length > 0 && <Viewport projectId={id} analysis={a} iodFrac={iodFrac} />}
+          {a && tracks.length > 0 && (
+            <Viewport projectId={id} analysis={a} iodFrac={iodFrac}
+                      playback={{ ...preview, originalUrl: p.proxy?.url ? abs(p.proxy.url) : null }} />
+          )}
           {a && tracks.length === 0 && <div className="flex-1 flex items-center justify-center text-mute">No faces were found in this clip, so there is nothing to edit.</div>}
-          {a && <Timeline analysis={a} />}
+          {a && <Timeline analysis={a} onRender={preview.render}
+                          renderState={preview.rendering ? `Rendering ${Math.round(preview.progress * 100)}%` : preview.fresh ? "Preview up to date" : "Render preview"} />}
         </div>
         {registry.data && (
           <Inspector registry={registry.data} tracks={tracks} tab={tab} setTab={setTab} extras={{

@@ -7,7 +7,9 @@ A *geometric shadow* darkens L with little chroma change; *pigment* (melanin/vas
 The pigment fraction f = Δab / (0.5·ΔL + 2) splits the correction:
   dark circles  → lift f·ΔL and move chroma toward the cheek reference
   shadow corr.  → lift (1−f)·ΔL only (keeps natural chroma)
-  bags/puffiness→ flatten low-frequency relief in the bag band (removes highlight-over-shadow bulge)
+  bags/puffiness→ flatten low-frequency relief in the bag band, then rebuild the whole zone's shading as
+                  a membrane interpolated from the surrounding lid and cheek (removes the bulge highlight,
+                  the shadow beneath and the lid–cheek crease; fine texture kept)
   hollows       → fill concavity shading in the tear trough (base below its smoothed surround)
   orbital rim   → same, gentler, in the lower contour band
   creases       → valley fill (morphological black-hat) weighted by Hessian elongation, so isotropic
@@ -18,6 +20,7 @@ The lash line and eye opening are excluded, so eyelid motion and lashes are unto
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 
 from aevex.ml import features
@@ -26,6 +29,31 @@ from aevex.pipeline.graph import FaceContext, Node, register_node
 
 KEYS = ("puffiness", "dark_circles", "shadow_correction", "hollows", "wrinkles", "fine_creases", "pigmentation",
         "texture", "crows_feet", "orbital_contour")
+
+
+def bag_zone(ctx: FaceContext) -> np.ndarray:
+    """Infraorbital zone from just below the lash line to the lid–cheek junction (full ROI resolution)."""
+    r = ctx.regions
+    z = np.maximum(r.band_below("R", 0.10, 0.90, ext_out=0.22, ext_in=0.06), r.band_below("L", 0.10, 0.90, ext_out=0.22, ext_in=0.06))
+    z = r.soften(z, 0.03) * r.face_skin_soft
+    return z if z.shape == r.roi_shape else cv2.resize(z, (r.roi_shape[1], r.roi_shape[0]), interpolation=cv2.INTER_LINEAR)
+
+
+def remove_bags(L: np.ndarray, zone: np.ndarray, iod: float, amount: float) -> np.ndarray:
+    """Replace the low-frequency shading inside ``zone`` (bulge highlight, shadow beneath, lid–cheek
+    crease) with a smooth membrane interpolated from the surrounding lid and cheek, keeping all fine
+    texture. Computed at a reduced scale (inter-ocular ≈ 110 px) for speed."""
+    base = ops.gauss(L, 0.035 * iod)
+    s = min(1.0, 110.0 / max(iod, 1.0))
+    small = cv2.resize(base, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+    zs = cv2.resize(zone, (small.shape[1], small.shape[0]), interpolation=cv2.INTER_AREA)
+    mask = (zs > 0.3).astype(np.uint8) * 255
+    if not mask.any():
+        return L
+    fill = cv2.inpaint(small.astype(np.float32), mask, max(int(0.06 * iod * s), 3), cv2.INPAINT_NS)
+    fill = ops.gauss(fill, 0.04 * iod * s)  # a membrane, not streaks
+    fill = cv2.resize(fill, (L.shape[1], L.shape[0]), interpolation=cv2.INTER_CUBIC)
+    return L + (fill - base) * amount * zone
 
 
 def active(p: dict) -> bool:
@@ -95,6 +123,10 @@ def apply(ctx: FaceContext, p: dict) -> None:
     smile = max(ctx.blend_shape("cheekSquintLeft"), ctx.blend_shape("cheekSquintRight"),
                 ctx.blend_shape("mouthSmileLeft"), ctx.blend_shape("mouthSmileRight"))
     expression_keep = 1.0 - 0.5 * float(np.clip(smile, 0, 1))
+    if s["puffiness"]:  # bags: rebuild the zone's shading from its surroundings (texture kept)
+        bz = bag_zone(ctx)[y0:y1, x0:x1] * keep
+        Lc = remove_bags(Lc, bz, iod, min(1.0, s["puffiness"] * 1.1) * (0.6 + 0.4 * expression_keep))
+        ue = np.maximum(ue, bz)
     lift = np.zeros_like(Lc)
     if s["fine_creases"] or s["crows_feet"]:
         r = 0.012 * iod
