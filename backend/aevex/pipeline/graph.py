@@ -47,8 +47,8 @@ class Node:
 NODES: list[Node] = []
 ORDER = [
     "skin_details", "marks", "under_eye", "age", "skin", "reference", "neck", "eyes", "eyebrows", "eyelashes", "hair",
-    "face_geometry_appearance", "firmness_texture", "eyebrows_shape", "under_eye_geometry", "firmness_geometry",
-    "reference_geometry", "face_geometry", "geometry", "accessories",
+    "face_geometry_appearance", "firmness_texture", "brush_local", "eyebrows_shape", "under_eye_geometry",
+    "firmness_geometry", "reference_geometry", "face_geometry", "brush_lift", "geometry", "accessories",
 ]
 
 
@@ -195,7 +195,7 @@ def load_modules() -> None:
     import importlib
 
     for name in ("skin_details", "skin_marks", "under_eye", "transforms.skin", "transforms.age", "transforms.eyes",
-                 "transforms.hair", "transforms.neck", "eyebrows", "eyelashes", "facial_firmness", "face_geometry", "geometry_deformation",
+                 "transforms.hair", "transforms.neck", "eyebrows", "eyelashes", "facial_firmness", "face_geometry", "brush", "geometry_deformation",
                  "face_deaging", "feature_tracking.masks"):
         try:
             importlib.import_module(f"aevex.ml.{name}.node" if "." not in name else f"aevex.ml.{name}")

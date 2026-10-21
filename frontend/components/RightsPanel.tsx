@@ -46,7 +46,7 @@ export default function RightsPanel({ assetId, title = "Footage rights" }: { ass
   const input = "w-full rounded bg-panel-2 border border-line p-1.5 text-xs";
   return (
     <div className="p-3 space-y-3 text-xs">
-      <div className="text-[11px] uppercase tracking-wider text-mute">{title}</div>
+      <div className="text-[11px] text-mute">{title}</div>
       <p className="text-[11px] text-mute">Record what the rights holder permitted, activity by activity. Public visibility is not permission;
         permission for one activity is not permission for all. Unrecorded rights stay <i>undetermined</i>.</p>
       <div className="grid grid-cols-2 gap-x-3 gap-y-1">

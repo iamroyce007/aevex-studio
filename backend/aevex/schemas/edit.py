@@ -50,7 +50,8 @@ class MaskStroke(BaseModel):
     radius: float = Field(0.08, gt=0, le=1.0)  # brush radius in units of inter-ocular distance
     feather: float = Field(0.5, ge=0, le=1)
     anchors: list[dict] = Field(default_factory=list)  # filled by the server
-    target: str = ""  # optional sub-target, e.g. "acne" or "eyebrows.left"
+    target: str = ""  # optional sub-target, e.g. "acne" or "eyebrows.left"; for the brush module, the effect
+    amount: float = Field(100, ge=0, le=100)  # per-stroke strength (brush effects)
 
 
 class ModuleState(BaseModel):

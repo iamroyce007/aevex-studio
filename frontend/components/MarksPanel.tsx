@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { API, api, type Job } from "@/lib/api";
 import { type FeatureEdit, useEditor } from "@/lib/store";
-import type { Mark } from "./Viewer";
+import type { Mark } from "@/lib/api";
 
 const MODES: FeatureEdit["mode"][] = ["preserve", "reduce", "remove", "enhance", "reference_match"];
 

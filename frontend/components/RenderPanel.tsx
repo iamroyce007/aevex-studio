@@ -57,7 +57,7 @@ export default function RenderPanel({ projectId, onSave }: { projectId: string; 
 
   return (
     <div className="p-3 space-y-3">
-      <div className="text-[11px] uppercase tracking-wider text-mute">Render & export</div>
+      <div className="text-[11px] text-mute">Render & export</div>
       <select value={preset} onChange={(e) => setPreset(e.target.value)} className="w-full rounded bg-panel-2 border border-line text-xs p-1.5">
         {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
@@ -70,7 +70,7 @@ export default function RenderPanel({ projectId, onSave }: { projectId: string; 
       <div>{jobs.map((id) => <JobRow key={id} id={id} />)}</div>
       {outputs.data && outputs.data.length > 0 && (
         <div className="space-y-2">
-          <div className="text-[11px] uppercase tracking-wider text-mute">Results</div>
+          <div className="text-[11px] text-mute">Results</div>
           {outputs.data.slice(0, 4).map((a) => (
             <div key={a.id} className="rounded border border-line overflow-hidden">
               <video src={abs(a.url)} controls className="w-full bg-black" preload="metadata" />

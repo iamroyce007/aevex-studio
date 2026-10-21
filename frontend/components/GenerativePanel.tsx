@@ -51,7 +51,7 @@ export default function GenerativePanel({ projectId }: { projectId: string }) {
   return (
     <div className="p-3 border-b border-line space-y-2 text-xs">
       <div className="flex items-center gap-2">
-        <span className="text-[11px] uppercase tracking-wider text-mute">Generative reference · Google Nano Banana</span>
+        <span className="text-[11px] text-mute">Generative reference · Google Nano Banana</span>
         <Badge tone={st.configured ? "ok" : "bad"}>{st.configured ? "key set" : "no key"}</Badge>
       </div>
       {!st.configured && <div className="text-mute">{st.setup}</div>}

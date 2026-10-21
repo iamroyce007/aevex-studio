@@ -17,7 +17,7 @@ export interface Project {
   source?: Asset | null; proxy?: Asset | null; audio?: Asset | null; analysis_summary?: any; edit_document?: any;
   document_version?: number; active_jobs?: Job[];
 }
-export interface Track { track_index: number; label: string | null; first_frame: number; last_frame: number; num_frames: number; best_frame: number; thumbnail_url: string | null }
+export interface Track { track_index: number; label: string | null; first_frame: number; last_frame: number; num_frames: number; best_frame: number; thumbnail_url: string | null; mean_face_px?: number }
 export interface Analysis { frame_count: number; frame_times: number[]; width: number; height: number; scene_cuts: number[]; tracks: Track[]; warnings: string[] }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
@@ -56,3 +56,5 @@ export interface Character {
   id: string; display_name: string; description: string; birth_date: string | null; birth_date_source: string | null;
   retention_days: number; status: string; created_at: string; role: string; consent: Record<string, boolean>; counts: Record<string, number>;
 }
+
+export interface Mark { id: string; kind: string; confidence: number; identity_defining: boolean; position: { x: number; y: number; radius: number; visible: boolean } | null; edit: unknown }

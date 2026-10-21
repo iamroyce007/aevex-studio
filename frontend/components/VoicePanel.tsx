@@ -32,7 +32,7 @@ export default function VoicePanel({ projectId, hasAudio, frameTimes }: { projec
   }
   return (
     <div className="p-3 border-b border-line space-y-2 text-xs">
-      <div className="text-[11px] uppercase tracking-wider text-mute">A/B audition · 8 s from the current frame</div>
+      <div className="text-[11px] text-mute">A/B audition · 8 s from the current frame</div>
       <div className="flex gap-2">
         <button disabled={busy} onClick={() => play("original")} className="flex-1 rounded border border-line hover:border-accent py-1.5">A · original</button>
         <button disabled={busy} onClick={() => play("processed")} className="flex-1 rounded bg-accent text-ink font-medium py-1.5">B · processed</button>

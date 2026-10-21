@@ -20,7 +20,7 @@ export function Section({ title, children, right }: { title: string; children: R
 
 export function Badge({ tone = "mute", children }: { tone?: "ok" | "bad" | "warn" | "mute" | "accent"; children: React.ReactNode }) {
   const c = { ok: "bg-ok/15 text-ok", bad: "bg-bad/15 text-bad", warn: "bg-warn/15 text-warn", mute: "bg-mute/15 text-mute", accent: "bg-accent/15 text-accent" }[tone];
-  return <span className={`px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide ${c}`}>{children}</span>;
+  return <span className={`px-1.5 py-0.5 rounded text-[11px] ${c}`}>{children}</span>;
 }
 
 export function ErrorText({ error }: { error: unknown }) {

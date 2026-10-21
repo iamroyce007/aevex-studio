@@ -259,6 +259,9 @@ MODULES: list[Module] = [
         Control("reference_profile", "Voice reference", "profile", default="", feature="voice.reference", keyframable=False),
         S("reference_strength", "Reference strength", "voice.reference", default=50),
     ]),
+    Module("brush", "Brush adjustments", "brush", [
+        S("strength", "Overall brush strength", "brush.local", default=100),
+    ], "Paint effects exactly where you want them; strokes follow the face."),
     Module("temporal", "Temporal", "output", [
         S("strength", "Temporal stabilization", "temporal.stabilizer", default=60),
         S("landmark_smoothing", "Landmark smoothing", "temporal.stabilizer", default=50),

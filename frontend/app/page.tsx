@@ -51,7 +51,7 @@ export default function Home() {
       </div>
 
       <section>
-        <h2 className="text-sm uppercase tracking-wider text-mute mb-3">Projects</h2>
+        <h2 className="text-sm text-mute mb-3">Projects</h2>
         {projects.isError && <div className="text-bad text-sm">Cannot reach the AEVEX API: {String(projects.error)}</div>}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
           {projects.data?.map((p) => (
