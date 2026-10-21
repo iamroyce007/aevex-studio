@@ -87,12 +87,9 @@ def delete_character(db: Session, character: Character, actor_id: str | None) ->
     from aevex.pipeline.profiles import evict_character as evict_profiles
 
     evict_profiles(cid)  # loaded age-profile models leave process memory with the character
-    try:  # evict any loaded adapter from worker memory (Phase 8 registry); no-op when unavailable
-        from aevex.ml.identity_preservation.adapters import evict_character
+    from aevex.ml.adapters.manager import evict_character as evict_adapters
 
-        evict_character(cid)
-    except ImportError:
-        pass
+    evict_adapters(cid)  # loaded adapters leave this process now; other processes re-validate within the lease
     removed = get_storage().delete_prefix(f"characters/{cid}/")
     ds_ids = select(Dataset.id).where(Dataset.character_id == cid)
     db.query(DatasetItem).filter(DatasetItem.dataset_id.in_(ds_ids)).delete(synchronize_session=False)

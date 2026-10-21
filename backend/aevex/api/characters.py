@@ -161,6 +161,14 @@ def revoke_consent(consent_id: str, request: Request, user: User = Depends(get_c
     rec.status = "revoked"
     rec.revoked_at = utcnow()
     db.commit()
+    # loaded models derived from this consent leave memory now (other processes re-check within their lease)
+    from aevex.ml.adapters.manager import evict_character as evict_adapters
+    from aevex.pipeline.profiles import evict_character as evict_profiles
+
+    if {"face_training", "voice_training"} & set(rec.scopes or []):
+        evict_adapters(rec.character_id)
+    if "face_reference" in (rec.scopes or []):
+        evict_profiles(rec.character_id)
     audit(db, "consent.revoked", "consent", rec.id, actor_id=user.id, character_id=rec.character_id, ip=_ip(request))
     return {"id": rec.id, "status": rec.status}
 

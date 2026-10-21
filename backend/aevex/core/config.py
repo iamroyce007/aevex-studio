@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     data_dir: Path = BACKEND_ROOT / "var"
     models_dir: Path = BACKEND_ROOT / "models"
     datasets_dir: Path = BACKEND_ROOT.parent / "datasets"  # local, licensed character datasets (never in git)
+    # Test-fixture base models/adapters validate infrastructure only; renders ignore them unless enabled
+    allow_test_fixture_models: bool = False
 
     database_url: str = ""  # default: sqlite file under data_dir
     redis_url: str = "redis://localhost:6379/0"

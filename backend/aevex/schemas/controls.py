@@ -196,6 +196,8 @@ MODULES: list[Module] = [
     Module("reference", "Reference De-Aging", "reference", [
         Control("age_profile", "Reference age profile", "profile", default="", feature="reference.deaging", keyframable=False),
         Control("secondary_profile", "Blend with profile", "profile", default="", feature="reference.deaging", keyframable=False),
+        Control("adapter", "Character model (Mode B adapter)", "profile", default="", feature="reference.adapter", keyframable=False,
+                help="Optional per-project LoRA adapter of this character; loaded per request, never merged into the base model."),
         Control("target_age", "Target age", "number", min=1, max=110, default=0, feature="reference.deaging",
                 help="Creative control interpolating between age profiles; not a biological age guarantee."),
         S("reference_strength", "Reference strength", "reference.deaging", default=60),

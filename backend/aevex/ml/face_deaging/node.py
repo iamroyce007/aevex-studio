@@ -139,8 +139,40 @@ def _identity_guard(ctx: FaceContext, before: np.ndarray, idp: float) -> None:
     ctx.extras.setdefault("identity_similarities", []).append(float(sim))
 
 
+def _with_adapter(ctx: FaceContext, model: ProfileModel, adapter_id: str) -> ProfileModel:
+    """Refine the profile's UV detail with the selected character adapter (per request, base untouched)."""
+    from aevex.core.config import get_settings
+    from aevex.ml.adapters import network
+    from aevex.ml.adapters.manager import MANAGER, IsolationError
+
+    cache = ctx.extras.setdefault("reference_cache", {})
+    key = ("adapter", id(model), adapter_id)
+    if key in cache:
+        return cache[key]
+    try:
+        ad = MANAGER.adapter(adapter_id)
+    except IsolationError as exc:
+        _note(ctx, f"reference adapter unavailable: {exc}")
+        cache[key] = model
+        return model
+    if ad.is_test_fixture and not get_settings().allow_test_fixture_models:
+        _note(ctx, "reference adapter ignored: it is a test fixture, not a trained model")
+        cache[key] = model
+        return model
+    mask = model.conf > 0.05
+    x, idx = network.features(model.mid, model.fine, mask)
+    y = MANAGER.infer(ad.base_model_id, x, adapter_id) / 20.0
+    mid, fine = model.mid.copy(), model.fine.copy()
+    mid.ravel()[idx], fine.ravel()[idx] = y[:, 0], y[:, 1]
+    refined = ProfileModel(mid, fine, model.ab, model.conf, model.stats, model.shape, model.n_frames, model.reg)
+    cache[key] = refined
+    return refined
+
+
 def apply(ctx: FaceContext, p: dict) -> None:
     model = resolve(ctx, p)
+    if model is not None and p.get("adapter"):
+        model = _with_adapter(ctx, model, str(p["adapter"]))
     if model is None:
         _note(ctx, "reference: no ready age profile is loaded for this project")
         return

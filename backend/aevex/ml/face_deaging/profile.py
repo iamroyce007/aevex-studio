@@ -141,6 +141,35 @@ class _Acc:
         self.ab = np.zeros((s, s, 2), np.float32)
 
 
+def frame_detail(img: np.ndarray, lm_px: np.ndarray, size: int = uv.UV_SIZE
+                 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """One face image → UV (mid, fine, ab deviation, confidence), illumination-normalised; facial and
+    scalp hair carry no confidence. None when too little skin is visible."""
+    if lm_px.shape[1] == 2:
+        lm_px = np.column_stack([lm_px, np.zeros(len(lm_px), np.float32)])
+    atlas, conf = uv.unwrap(ops.to_float(img), lm_px, size)
+    reg = FaceRegions(img.shape, lm_px)
+    reg.attach_image(img)
+    hair = np.zeros(img.shape[:2], np.float32)
+    x0, y0, x1, y1 = reg.roi
+    hair[y0:y1, x0:x1] = np.maximum(reg.full("facial_hair"), reg.full("hair"))
+    hair_uv, _ = uv.unwrap(hair, lm_px, size)
+    w = conf * np.clip(1 - 1.5 * hair_uv, 0, 1)
+    core = w > 0.3
+    if w.max() <= 0.05 or core.sum() < 200:
+        return None
+    lab = ops.bgr2lab(atlas)
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    iod = uv.uv_raster(size).iod
+    base = _nconv(L, w, retouch.SL * iod)
+    g_p = _nconv(L, w, 2 * retouch.SP * iod)
+    g_b = _nconv(L, w, 2 * retouch.SB * iod)
+    norm = base + 5
+    a_s, b_s = _nconv(a, w, retouch.SB * iod), _nconv(b, w, retouch.SB * iod)
+    ab = np.dstack([a_s - np.median(a[core]), b_s - np.median(b[core])])
+    return (g_p - g_b) / norm, (L - g_p) / norm, ab, w
+
+
 class ProfileBuilder:
     """Accumulate reference frames one at a time (memory stays constant), then ``finish()``."""
 
@@ -150,32 +179,12 @@ class ProfileBuilder:
 
     def add(self, img: np.ndarray, lm_px: np.ndarray, weight: float = 1.0, yaw: float = 0.0, pitch: float = 0.0) -> bool:
         """Add one face image (uint8 BGR) with its 478 landmarks (x, y[, z] pixels). Returns False if unusable."""
+        d = frame_detail(img, lm_px, self.acc.size)
+        if d is None:
+            return False
+        mid, fine, ab, w = d
         if lm_px.shape[1] == 2:
             lm_px = np.column_stack([lm_px, np.zeros(len(lm_px), np.float32)])
-        atlas, conf = uv.unwrap(ops.to_float(img), lm_px, self.acc.size)
-        reg = FaceRegions(img.shape, lm_px)
-        reg.attach_image(img)
-        hair = np.zeros(img.shape[:2], np.float32)
-        x0, y0, x1, y1 = reg.roi
-        hair[y0:y1, x0:x1] = np.maximum(reg.full("facial_hair"), reg.full("hair"))
-        hair_uv, _ = uv.unwrap(hair, lm_px, self.acc.size)
-        conf = conf * np.clip(1 - 1.5 * hair_uv, 0, 1)
-        if conf.max() <= 0.05:
-            return False
-        lab = ops.bgr2lab(atlas)
-        L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
-        iod = self.r.iod
-        w = conf
-        base = _nconv(L, w, retouch.SL * iod)
-        g_p = _nconv(L, w, 2 * retouch.SP * iod)
-        g_b = _nconv(L, w, 2 * retouch.SB * iod)
-        norm = base + 5
-        mid, fine = (g_p - g_b) / norm, (L - g_p) / norm
-        core = w > 0.3
-        if core.sum() < 200:
-            return False
-        a_s, b_s = _nconv(a, w, retouch.SB * iod), _nconv(b, w, retouch.SB * iod)
-        ab = np.dstack([a_s - np.median(a[core]), b_s - np.median(b[core])])
         A = self.acc
         reg_img = detail_u8(mid + fine, w)
         if A.ref is None:

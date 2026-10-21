@@ -17,7 +17,7 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests (`tests/test_edits.py`) | ✅ |
 | 6 | Facial firmness & geometry | Lip/eye/nose pinning, fold-free field, locality (`tests/test_geometry.py`) | ✅ |
 | 7 | Reference-guided de-aging (Mode A) | Synthetic-profile infrastructure tests (`tests/test_reference_deaging.py`) | ✅ (experimental) |
-| 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence regression test | ⏳ |
+| 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence + concurrency + integrity tests (`tests/test_model_isolation.py`) | ✅ (infrastructure; test-fixture base only) |
 | 9 | Voice engine | Timing/sync/pitch/formant tests | ⏳ |
 | 10 | CGI accessories | Pose-lock reprojection tests | ⏳ |
 | 11 | Editor UI | Browser walkthrough of every panel | ⏳ |
@@ -119,6 +119,27 @@ As built:
 - Training scripts: manifests, leakage-free splits, checkpoints, early stopping, versioning.
 - Zero-influence regression test. It uses a labelled test-fixture model; actor training needs a
   GPU, a licensed base model and training consent.
+
+As built (`aevex/ml/adapters/`, `aevex/pipeline/training.py`, `aevex/api/models_registry.py`):
+- **Base models:** registered with their SHA-256 and the file made read-only. A changed file is
+  refused at load, and an id can't be re-registered with other bytes. Arrays are read-only in
+  memory and fingerprinted (`POST /models/{id}/verify`).
+- **Adapters:** LoRA factors composed per request into fresh arrays, with no global "active
+  adapter".
+  - Each load checks record status, active character, training consent, blob SHA-256 and base
+    version.
+  - A 2 s lease re-validates in every process, and revocation and deletion evict immediately in
+    the API process.
+  - `DELETE /adapters/{id}` disposes of one adapter. Character deletion removes all of them.
+- **Training:** requires explicit training and likeness rights plus `face_training` consent
+  (checked in the API and the worker), and a manifest with training in its intended use and item
+  permissions.
+  - Uses session-level splits, encrypted per-epoch checkpoints and early stopping.
+  - It succeeds only if the adapter beats the base on validation (test loss reported). Otherwise
+    the run fails with its numbers and nothing is registered.
+- **Status:** only the generated test-fixture base exists. `reference.adapter` and
+  `training.face` report *unavailable* until a production base model is registered, renders
+  ignore fixture adapters, and every API response for fixture runs/adapters carries the notice.
 
 **9. Voice.**
 - WORLD-vocoder DSP rejuvenation: pitch with contour preservation, formants, brightness,

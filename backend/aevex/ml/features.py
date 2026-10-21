@@ -8,6 +8,7 @@ The editor reads this to label controls. A control is only shown as functional w
 from __future__ import annotations
 
 import importlib.util
+from collections.abc import Callable  # noqa: F401 - used in a string annotation
 from dataclasses import asdict, dataclass
 
 from aevex.ml.adapters import registry
@@ -55,6 +56,8 @@ UNAVAILABLE: dict[str, str] = {
 }
 
 
+DYNAMIC: dict[str, "Callable[[], tuple[str, str]]"] = {}  # status computed at query time (e.g. from the model registry)
+
 _loaded = False
 
 
@@ -77,6 +80,12 @@ def feature_status() -> dict[str, dict]:
     for fid, (status, note, models) in IMPLEMENTED.items():
         ok, why = _models(*models)
         out[fid] = asdict(FeatureStatus(status if ok else "unavailable", note if ok else why))
+    for fid, fn in DYNAMIC.items():
+        try:
+            status, note = fn()
+        except Exception as exc:  # noqa: BLE001 - a broken probe must not hide the feature
+            status, note = "unavailable", f"status check failed: {exc}"
+        out[fid] = asdict(FeatureStatus(status, note))
     for fid, note in PLANNED.items():
         out.setdefault(fid, asdict(FeatureStatus("planned", note)))
     for fid, reason in UNAVAILABLE.items():
@@ -86,6 +95,13 @@ def feature_status() -> dict[str, dict]:
 
 def register(fid: str, status: str = "available", note: str = "", models: tuple[str, ...] = ()) -> None:
     IMPLEMENTED[fid] = (status, note, models)
+    PLANNED.pop(fid, None)
+    UNAVAILABLE.pop(fid, None)
+
+
+def register_dynamic(fid: str, fn) -> None:
+    """Status decided when queried, e.g. 'available only once a production base model is registered'."""
+    DYNAMIC[fid] = fn
     PLANNED.pop(fid, None)
     UNAVAILABLE.pop(fid, None)
 
