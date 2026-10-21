@@ -36,3 +36,19 @@ frontend/next-env.d.ts
 .DS_Store
 .idea/
 .vscode/
+
+# Media files never belong in git (footage is licensed/identity-sensitive; use storage or datasets/)
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.m4v
+*.mxf
+*.mts
+*.m2ts
+*.wav
+*.mp3
+*.flac
+*.aiff
+*.m4a

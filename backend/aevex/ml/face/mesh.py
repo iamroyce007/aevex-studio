@@ -61,6 +61,7 @@ class CanonicalMesh:
 @lru_cache
 def canonical_mesh() -> CanonicalMesh:
     verts, uvs, faces = [], [], []
+    vt_of: dict[int, int] = {}
     for line in ASSET.read_text().splitlines():
         parts = line.split()
         if not parts:
@@ -70,9 +71,13 @@ def canonical_mesh() -> CanonicalMesh:
         elif parts[0] == "vt":
             uvs.append([float(x) for x in parts[1:3]])
         elif parts[0] == "f":
-            faces.append([int(p.split("/")[0]) - 1 for p in parts[1:4]])
+            corners = [[int(x) - 1 for x in p.split("/")[:2]] for p in parts[1:4]]
+            faces.append([c[0] for c in corners])
+            for vi, ti in corners:  # texcoord indices differ from vertex indices in this OBJ
+                vt_of[vi] = ti
     v = np.asarray(verts, np.float32)
-    uv = np.asarray(uvs, np.float32)
+    uv_t = np.asarray(uvs, np.float32)
+    uv = uv_t[[vt_of[i] for i in range(len(verts))]]  # per-vertex UV (the model has no UV seams)
     uv[:, 1] = 1.0 - uv[:, 1]  # OBJ v-up → image row-down
     return CanonicalMesh(v, uv, np.asarray(faces, np.int32))
 

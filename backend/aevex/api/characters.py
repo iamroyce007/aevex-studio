@@ -195,6 +195,30 @@ def create_profile(character_id: str, body: AgeProfileCreate, user: User = Depen
     return _profile_out(db, p)
 
 
+@router.post("/age-profiles/{profile_id}/build", status_code=202)
+def build_profile(profile_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Build the profile's appearance model from its approved, natural-styling reference frames."""
+    from aevex.api.deps import job_out
+    from aevex.pipeline.profiles import usable_frames
+    from aevex.services.consent import ConsentError, require_consent
+    from aevex.services.jobs import create_job, enqueue
+
+    p = db.get(AgeProfile, profile_id)
+    if p is None:
+        raise HTTPException(404, "profile not found")
+    require_character(db, p.character_id, user, "editor")
+    try:
+        require_consent(db, p.character_id, "face_reference")
+    except ConsentError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    frames, skipped = usable_frames(db, profile_id)
+    if not frames:
+        raise HTTPException(409, f"no usable reference frames for this profile (skipped: {skipped})")
+    job = create_job(db, "build_age_profile", user_id=user.id, character_id=p.character_id, params={"profile_id": profile_id})
+    enqueue(job)
+    return job_out(job)
+
+
 @router.delete("/age-profiles/{profile_id}", status_code=204)
 def delete_profile(profile_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     p = db.get(AgeProfile, profile_id)
@@ -202,9 +226,11 @@ def delete_profile(profile_id: str, user: User = Depends(get_current_user), db: 
         raise HTTPException(404, "profile not found")
     require_character(db, p.character_id, user, "editor")
     from aevex.core.storage import get_storage
+    from aevex.pipeline.profiles import evict_profile
 
     if p.features_key:
         get_storage().delete(p.features_key)
+    evict_profile(p.id)
     db.delete(p)
     db.commit()
 

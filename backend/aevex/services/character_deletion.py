@@ -84,6 +84,9 @@ def delete_character(db: Session, character: Character, actor_id: str | None) ->
         for job in db.scalars(select(Job).where(Job.project_id == p.id, Job.status.in_(("queued", "running")))):
             job.cancel_requested = True
     db.commit()
+    from aevex.pipeline.profiles import evict_character as evict_profiles
+
+    evict_profiles(cid)  # loaded age-profile models leave process memory with the character
     try:  # evict any loaded adapter from worker memory (Phase 8 registry); no-op when unavailable
         from aevex.ml.identity_preservation.adapters import evict_character
 

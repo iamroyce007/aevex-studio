@@ -197,10 +197,28 @@ def _side_params(ctx: FaceContext, side: str) -> dict:
     return ctx.params("eyebrows", "left" if side == "L" else "right") or {}
 
 
+def _historical_match(ctx: FaceContext, sp: dict) -> dict:
+    """Raise density/colour toward the age profile's measured brow density and darkness."""
+    rm = float(sp.get("reference_match", 0) or 0) / 100.0
+    if not rm:
+        return sp
+    from aevex.ml.face_deaging.node import targets
+
+    t = targets(ctx).get("eyebrows")
+    if not t:
+        return sp
+    sp = dict(sp)
+    fill = rm * min(100.0, 250.0 * t["density_gap"])
+    sp["sparse_fill"] = max(float(sp.get("sparse_fill", 0) or 0), fill)
+    sp["density"] = max(float(sp.get("density", 0) or 0), 0.6 * fill)
+    sp["color_strength"] = max(float(sp.get("color_strength", 0) or 0), rm * min(100.0, 300.0 * t["contrast_gap"]))
+    return sp
+
+
 def apply(ctx: FaceContext, p: dict) -> None:
     lab = None
     for side in ("R", "L"):
-        sp = _side_params(ctx, side)
+        sp = _historical_match(ctx, _side_params(ctx, side))
         if not any(float(sp.get(k, 0) or 0) for k in APPEAR_KEYS):
             continue
         if lab is None:

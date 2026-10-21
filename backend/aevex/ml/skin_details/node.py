@@ -36,19 +36,22 @@ GROUPS = {
 
 def _gains(p: dict, ref_targets: dict | None = None) -> dict[str, float]:
     g = {}
+    rm = float(p.get("reference_match", 0) or 0) / 100.0
     for mode_key, keys in GROUPS.items():
         mode = p.get(mode_key, "reduce")
         for k in keys:
             amt = float(p.get(k, 0) or 0) / 100.0
             if mode == "reference_match" and ref_targets and k in ref_targets:
-                amt = float(ref_targets[k])
+                # remove exactly what the age profile does not show (scaled by the Historical match slider)
+                g[k] = float(ref_targets[k]) * (rm if rm > 0 else 1.0)
+                continue
             g[k] = amt * MODE_GAIN.get(mode, 0.55)
     return g
 
 
 def active(p: dict) -> bool:
     return any(float(p.get(k, 0) or 0) for keys in GROUPS.values() for k in keys) or any(
-        p.get(m) == "preserve" for m in GROUPS)
+        p.get(m) in ("preserve", "reference_match") for m in GROUPS)
 
 
 class Maps:
@@ -126,7 +129,11 @@ def protect_hook(ctx: FaceContext) -> None:
 
 
 def apply(ctx: FaceContext, p: dict) -> None:
-    ref_targets = (ctx.extras.get("reference_targets") or {}).get("skin_details")
+    ref_targets = None
+    if any(p.get(m) == "reference_match" for m in GROUPS):
+        from aevex.ml.face_deaging.node import targets
+
+        ref_targets = targets(ctx).get("skin_details")
     g = _gains(p, ref_targets)
     if not any(g.values()):
         return

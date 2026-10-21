@@ -16,7 +16,7 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 4 | Characters, consent, references, datasets | `tests/test_references.py` | ✅ |
 | 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests (`tests/test_edits.py`) | ✅ |
 | 6 | Facial firmness & geometry | Lip/eye/nose pinning, fold-free field, locality (`tests/test_geometry.py`) | ✅ |
-| 7 | Reference-guided de-aging (Mode A) | Metric report on test footage | ⏳ |
+| 7 | Reference-guided de-aging (Mode A) | Synthetic-profile infrastructure tests (`tests/test_reference_deaging.py`) | ✅ (experimental) |
 | 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence regression test | ⏳ |
 | 9 | Voice engine | Timing/sync/pitch/formant tests | ⏳ |
 | 10 | CGI accessories | Pose-lock reprojection tests | ⏳ |
@@ -88,6 +88,29 @@ Status notes (honest labels, mirrored in the features ledger):
 - UV-space appearance transfer from age profiles, keeping current lighting and expressions.
 - Target-age interpolation between profiles.
 - Reference matching for under-eye, brows, marks and texture.
+
+As built:
+- **Profile build** (`build_age_profile` job, consent-checked in the worker): uses only the
+  profile's selected frames, excluding rejected or wrong-identity frames and makeup, prosthetic or
+  digital styling ("unknown" styling counts half).
+  - Each frame is unwrapped to the canonical-mesh UV atlas, with depth-ordered occlusion.
+  - Each frame is registered to the best frame by optical flow in UV.
+  - Bands are stored divided by local illumination. Wrinkle band and chroma pattern are averaged;
+    the pore band is taken from the best view per texel.
+  - The model is encrypted under the character's prefix.
+- **Transfer:**
+  - The current frame is measured in UV exactly like the references, and the profile is
+    flow-registered to it.
+  - Only the difference (profile − current) is rendered back, re-scaled by the frame's own
+    illumination, so a same-age profile changes almost nothing.
+  - An SFace identity guard backs the edit off below a similarity floor.
+  - Geometry preservation < 100 nudges the face contour toward the profile's frontal contour
+    (experimental).
+- **Historical match** sliders (under-eye, skin details, brows) take their amounts from the
+  profile's lighting-relative micro-detail stats, smoothed per track.
+- **Status:** `reference.deaging` is labelled experimental. It has only been validated with
+  synthetic, clearly labelled profiles; real archival references of a consenting subject are needed
+  to evaluate quality.
 
 **8. Isolation and training (Mode B).**
 - Immutable SHA-256-verified base models.

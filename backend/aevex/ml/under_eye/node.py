@@ -29,11 +29,17 @@ KEYS = ("puffiness", "dark_circles", "shadow_correction", "hollows", "wrinkles",
 
 
 def active(p: dict) -> bool:
-    return any(float(p.get(k, 0) or 0) != 0 for k in KEYS)
+    return any(float(p.get(k, 0) or 0) != 0 for k in KEYS + ("reference_match",))
 
 
 def apply(ctx: FaceContext, p: dict) -> None:
     s = {k: float(p.get(k, 0) or 0) / 100.0 for k in KEYS}
+    rm = float(p.get("reference_match", 0) or 0) / 100.0
+    if rm:  # historical match: remove as much as needed to match the selected age profile
+        from aevex.ml.face_deaging.node import targets
+
+        for k, amount in targets(ctx).get("under_eye", {}).items():
+            s[k] = max(s[k], rm * amount)
     ue_full = ctx.mask("under_eye")
     cf_full = ctx.mask("crows_feet") if s["crows_feet"] else np.zeros_like(ue_full)
     oc_full = ctx.mask("orbital_contour") if s["orbital_contour"] else np.zeros_like(ue_full)

@@ -55,7 +55,14 @@ class FrameEditor:
         from aevex.ml.feature_tracking.tracker import MarkTracker
 
         self.extras: dict = {"camera": self.cam, "temporal": {}, "w": width, "h": height, "features": features or [],
-                             "mark_tracker": MarkTracker()}
+                             "mark_tracker": MarkTracker(), "notes": []}
+        from aevex.pipeline.profiles import load_profiles
+
+        self.extras["reference_profiles"] = load_profiles(doc, self.extras["notes"])
+        ref = doc.modules.get("reference")
+        if ref is not None and ref.enabled and self.extras["reference_profiles"]:
+            ref_p = module_params(doc, "reference", 0) or {}
+            self.temporal_strength = max(self.temporal_strength, float(ref_p.get("temporal_stability", 70) or 0))
         from aevex.ml.temporal.stabilizer import CorrectionStabilizer
 
         self.correction = CorrectionStabilizer(self.temporal_strength)
@@ -143,7 +150,12 @@ def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDoc
 
     written = encode_frames(plan, frames(), out_path, info=info, width=dec.width, height=dec.height,
                             timeline_origin=clip[0] if clip else 0.0)
-    return {"frames": written, "frames_with_edits": edited_frames, "encoder": plan.video.encoder, "notes": plan.notes}
+    ref_sim = editor.extras.get("identity_similarities") or []
+    stats = {"frames": written, "frames_with_edits": edited_frames, "encoder": plan.video.encoder,
+             "notes": plan.notes + list(dict.fromkeys(editor.extras["notes"]))}
+    if ref_sim:
+        stats["identity_similarity"] = {"min": round(min(ref_sim), 4), "mean": round(sum(ref_sim) / len(ref_sim), 4)}
+    return stats
 
 
 def provenance(doc: EditDocument, project: Project, extra: dict) -> dict:
