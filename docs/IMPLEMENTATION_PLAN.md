@@ -84,6 +84,31 @@ Status notes (honest labels, mirrored in the features ledger):
   ≤ 30 % local stretch, Jacobian > 0.5). Turned-away sides move less (foreshortening), smiles and
   jaw opening damp the lift. It is not a 3D facial model.
 
+**8. Model registry, isolated adapters, Mode B training.**
+- **Base models:** registered with SHA-256. The file is made read-only and arrays are read-only in
+  memory and fingerprinted. A changed file is refused, and re-registering an id with different
+  bytes is refused.
+- **Adapters (LoRA):** composed per request into fresh arrays and never merged. There is no global
+  active-adapter state, so concurrent requests don't cross-talk.
+  - Loading requires an available record, an active character, active training consent, a matching
+    blob SHA-256 and the exact base version.
+  - Cached adapters re-validate on a short lease, so deletion or revocation in another process
+    takes effect.
+- **Disposal:**
+  - `DELETE /adapters/{id}` removes the weights and evicts the adapter.
+  - Character deletion and training-consent revocation evict every adapter of that character.
+- **Training** (`train_adapter`):
+  - Requires explicit training and likeness rights, `face_training` consent, a manifest whose
+    intended use and per-item permissions include training, and session-level splits.
+  - Only the LoRA factors train; the base is frozen.
+  - Encrypted per-epoch checkpoints and early stopping.
+  - Succeeds only if validation beats the base model; otherwise it fails with the numbers and
+    registers nothing.
+- **Status:** only a labelled test-fixture base model exists. `reference.adapter` and `training.face`
+  report "unavailable" until a production face base model is registered, and renders ignore
+  fixture adapters.
+- A test asserts that no actor name appears in source, config or UI code.
+
 **7. Reference-guided de-aging (Mode A).**
 - UV-space appearance transfer from age profiles, keeping current lighting and expressions.
 - Target-age interpolation between profiles.
