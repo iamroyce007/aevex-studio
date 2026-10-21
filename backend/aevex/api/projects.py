@@ -145,11 +145,20 @@ def delete_project(project_id: str, user: User = Depends(get_current_user), db: 
     db.commit()
 
 
+def require_edit_rights(db: Session, project) -> None:
+    from aevex.services.rights import check
+
+    dec = check(db, project.source_asset_id, "edit_transform")
+    if dec.status == "not_permitted":
+        raise HTTPException(403, f"editing this footage is not permitted: {dec.reason}")
+
+
 @router.post("/projects/{project_id}/export", response_model=JobOut, status_code=202)
 def export_project(project_id: str, body: ExportRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     project = require_project(db, project_id, user, "editor")
     if project.source_asset_id is None:
         raise HTTPException(409, "project media is not ingested yet")
+    require_edit_rights(db, project)
     opts = ExportOptions(**body.options)  # validates
     job = create_job(db, "export", project_id=project.id, user_id=user.id,
                      params={"options": opts.model_dump(mode="json"), "clip": body.clip})
@@ -164,3 +173,44 @@ def project_assets(project_id: str, kind: str | None = None, user: User = Depend
     if kind:
         q = q.where(MediaAsset.kind == kind)
     return [asset_out(a, user) for a in db.scalars(q).all()]
+
+
+def _asset_for_rights(db: Session, asset_id: str, user: User, minimum: str):
+    from aevex.core.security import require_character
+    from aevex.models import MediaAsset
+
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None:
+        raise HTTPException(404, "asset not found")
+    if asset.project_id:
+        require_project(db, asset.project_id, user, minimum)
+    elif asset.character_id:
+        require_character(db, asset.character_id, user, minimum)
+    elif asset.owner_id != user.id:
+        raise HTTPException(404, "asset not found")
+    return asset
+
+
+@router.get("/assets/{asset_id}/rights")
+def get_rights(asset_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from aevex.services.rights import ACTIVITIES, rights_of, summary
+
+    _asset_for_rights(db, asset_id, user, "viewer")
+    return {"asset_id": asset_id, "activities_known": list(ACTIVITIES), **summary(rights_of(db, asset_id))}
+
+
+@router.put("/assets/{asset_id}/rights")
+def put_rights(asset_id: str, body: dict, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Record what the rights holder permitted for this asset (activity by activity)."""
+    from pydantic import ValidationError
+
+    from aevex.services.rights import RightsIn, set_rights, summary
+
+    asset = _asset_for_rights(db, asset_id, user, "editor")
+    try:
+        rights = RightsIn.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from exc
+    rec = set_rights(db, asset_id, rights, user_id=user.id, character_id=asset.character_id)
+    db.commit()
+    return {"asset_id": asset_id, **summary(rec)}

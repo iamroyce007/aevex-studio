@@ -32,6 +32,16 @@ class ManifestItem(BaseModel):
     styling: Literal["natural", "makeup", "prosthetic", "digital", "unknown"] = "unknown"
     portrayed_age: float | None = None
     notes: str = ""
+    # structured rights (optional; 'permissions' words map to activities when permitted_uses is omitted)
+    source: str = ""
+    copyright_owner: str = ""
+    license_type: str = "other"
+    permitted_uses: list[str] | None = None
+    research_only: bool = False
+    commercial_use: bool = False
+    attribution: str = ""
+    geographic_restrictions: list[str] = Field(default_factory=list)
+    expires_on: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class Manifest(BaseModel):

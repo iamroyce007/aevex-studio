@@ -43,6 +43,20 @@ def dataset_permits_training(ds: Dataset, items: list[DatasetItem]) -> tuple[boo
     bad = [it.source_path for it in items if "training" not in str((it.item_meta or {}).get("permissions", ""))]
     if bad:
         return False, f"{len(bad)} item(s) are not licensed for training (e.g. {bad[0]})"
+    from sqlalchemy.orm import object_session
+
+    from aevex.models import ReferenceMedia
+    from aevex.services.rights import check
+
+    db = object_session(ds)
+    for it in items:
+        ref = db.get(ReferenceMedia, it.reference_id) if it.reference_id else None
+        if ref is None:
+            continue
+        for activity in ("dataset_preparation", "training"):
+            dec = check(db, ref.asset_id, activity)
+            if not dec.allowed:
+                return False, f"{it.source_path}: {activity} {dec.status} ({dec.reason})"
     return True, ""
 
 

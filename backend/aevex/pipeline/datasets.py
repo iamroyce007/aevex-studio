@@ -78,6 +78,18 @@ def ingest_dataset(ctx: JobContext) -> dict:
                                                       "session": it.session, "notes": it.notes})
                 item.reference_id = ref.id
                 item.status = "registered"
+                from datetime import date as _date
+
+                from aevex.services.rights import RightsIn, set_rights, uses_from_words
+
+                set_rights(db, ref.asset_id, RightsIn(
+                    source=it.source, copyright_owner=it.copyright_owner, license_type=it.license_type,
+                    permitted_uses=it.permitted_uses if it.permitted_uses is not None else uses_from_words(it.permissions),
+                    likeness_authorization=manifest.consent_id, research_only=it.research_only, commercial_use=it.commercial_use,
+                    attribution=it.attribution, geographic_restrictions=it.geographic_restrictions,
+                    expires_on=_date.fromisoformat(it.expires_on) if it.expires_on else None,
+                    notes=f"manifest {manifest.dataset}: {it.license}"), user_id=ctx.user_id, basis="manifest",
+                    character_id=ch.id)
                 created.append((ref.id, sessions[it.session], it.session))
             except (ReferenceError, ConsentError) as exc:
                 item.status = "rejected"

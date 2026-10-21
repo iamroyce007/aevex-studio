@@ -98,6 +98,11 @@ def analyze_reference_inline(rid: str, *, user_id: str | None = None, on_progres
             raise JobCancelled()
         cid = ref.character_id
         require_consent(db, cid, "face_reference")  # enforced in the worker, not only the API
+        from aevex.services.rights import check
+
+        dec = check(db, ref.asset_id, "view_analyze")
+        if dec.status == "not_permitted":
+            raise PermissionError(f"analysis not permitted: {dec.reason}")
         asset = db.get(MediaAsset, ref.asset_id)
         key, info_d, kind = asset.storage_key, asset.media_info, ref.kind
         ref.status = "analyzing"

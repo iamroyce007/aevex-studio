@@ -132,6 +132,9 @@ def start_render(project_id: str, body: RenderRequest, user: User = Depends(get_
         raise HTTPException(409, "analysis not available yet")
     doc = EditDocument.model_validate(body.document if body.document is not None else (project.edit_document or {}))
     anchor_strokes(db, project, doc)
+    from aevex.api.projects import require_edit_rights
+
+    require_edit_rights(db, project)
     ExportOptions(**body.options)
     job = create_job(db, "render", project_id=project.id, user_id=user.id,
                      params={"preview": body.preview, "range": body.range, "options": body.options,

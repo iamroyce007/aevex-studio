@@ -27,6 +27,9 @@ from aevex.services.media_ingestion.formats import classify_extension
 router = APIRouter(tags=["references"])
 
 
+from aevex.services.rights import RightsIn, set_rights  # noqa: E402
+
+
 class ReferenceMeta(BaseModel):
     kind: str | None = None  # inferred from the file when omitted
     age_profile_id: str | None = None
@@ -36,6 +39,7 @@ class ReferenceMeta(BaseModel):
     source_title: str = ""
     license: str = Field(min_length=1, description="Licence/permission under which this media may be used")
     provenance: dict = Field(default_factory=dict)
+    rights: RightsIn | None = None  # structured rights; without it only analysis + reference storage are recorded
 
 
 def frame_out(f: ReferenceFrame, user: User) -> dict:
@@ -96,6 +100,11 @@ def upload_reference(character_id: str, request: Request, file: UploadFile = Fil
         raise HTTPException(422, str(exc)) from exc
     finally:
         Path(tmp.name).unlink(missing_ok=True)
+    rights = m.rights or RightsIn(license_type="other", permitted_uses=["view_analyze", "reference_storage"],
+                                  likeness_authorization=ref.provenance.get("consent_id"),
+                                  notes=f"recorded at upload from the declared licence: {m.license}")
+    set_rights(db, ref.asset_id, rights, user_id=user.id, basis="declared" if m.rights else "upload_default", character_id=c.id)
+    db.commit()
     job = None
     from aevex.services.jobs.runner import HANDLERS
 

@@ -46,12 +46,17 @@ def model_key(character_id: str, profile_id: str) -> str:
 def usable_frames(db, profile_id: str) -> tuple[list[tuple[ReferenceFrame, float]], dict[str, int]]:
     refs = db.scalars(select(ReferenceMedia).where(ReferenceMedia.age_profile_id == profile_id,
                                                    ReferenceMedia.kind != "voice")).all()
-    out, skipped = [], {"styling": 0, "not_selected": 0, "review": 0, "identity": 0}
+    from aevex.services.rights import check
+
+    out, skipped = [], {"styling": 0, "not_selected": 0, "review": 0, "identity": 0, "rights": 0}
     for ref in refs:
         sw = STYLING_WEIGHT.get(ref.styling)
+        rights_ok = check(db, ref.asset_id, "reference_storage").status != "not_permitted"
         frames = db.scalars(select(ReferenceFrame).where(ReferenceFrame.reference_id == ref.id)).all()
         for f in frames:
-            if sw is None:
+            if not rights_ok:
+                skipped["rights"] += 1
+            elif sw is None:
                 skipped["styling"] += 1
             elif f.review_status in ("rejected", "wrong_identity"):
                 skipped["review"] += 1

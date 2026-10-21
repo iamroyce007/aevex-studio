@@ -199,6 +199,12 @@ def render_job(ctx: JobContext) -> dict:
         project = db.get(Project, pid)
         doc = EditDocument.model_validate(ctx.params.get("document") or project.edit_document or {})
         asset = db.get(MediaAsset, project.proxy_asset_id if preview else project.source_asset_id)
+        from aevex.services.rights import check, rights_of, summary
+
+        dec = check(db, project.source_asset_id, "edit_transform")
+        if dec.status == "not_permitted":
+            raise PermissionError(f"editing this footage is not permitted: {dec.reason}")
+        rights_summary = {**summary(rights_of(db, project.source_asset_id)), "edit_transform": dec.status}
         info = MediaInfo.from_dict(asset.media_info)
         key, owner, akey = asset.storage_key, project.owner_id, project.analysis_key
         db.expunge(project)
@@ -229,7 +235,8 @@ def render_job(ctx: JobContext) -> dict:
             out_asset = store_asset(db, path=out, key=f"projects/{pid}/renders/{ctx.job_id}{out.suffix}", kind=kind,
                                     owner_id=owner, project_id=pid, media_info=probe(out).to_dict(),
                                     filename=f"{project.name}_{'preview' if preview else 'render'}{out.suffix}")
-            prov = provenance(doc, project, {"job_id": ctx.job_id, "output_sha256": out_asset.sha256, "range": fr, **stats})
+            prov = provenance(doc, project, {"job_id": ctx.job_id, "output_sha256": out_asset.sha256, "range": fr,
+                                             "source_rights": rights_summary, **stats})
             pkey = f"projects/{pid}/renders/{ctx.job_id}.provenance.json"
             store_asset(db, path=_write_json(work / "provenance.json", prov), key=pkey, kind="provenance", owner_id=owner,
                         project_id=pid, filename="provenance.json")

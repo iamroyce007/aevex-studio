@@ -13,10 +13,12 @@ from aevex.models.character import (
     ReferenceMedia,
 )
 from aevex.models.registry import AdapterRecord, BaseModelRecord, EvaluationReport, HumanRating, TrainingRun
+from aevex.models.rights import AssetRights
 
 __all__ = [
     "Accessory",
     "AdapterRecord",
+    "AssetRights",
     "AgeProfile",
     "ApiToken",
     "AuditEvent",
