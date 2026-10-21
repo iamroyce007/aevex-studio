@@ -76,6 +76,9 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
     h, w = frame.shape[:2]
     out = frame
     notes: list[str] = []
+    from aevex.pipeline.marks import features_for_project
+
+    extras = {"features": features_for_project(project.id), "time": float(a.frame_times[body.frame])}
     if body.view != "before":
         need_seg = needs_segmentation(doc) or body.view == "masks"
         for track in doc.targets.track_ids:
@@ -94,9 +97,9 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
                 names = [m for m in body.masks if m in DEBUG_COLORS] or ["face_skin", "under_eye", "hair", "neck"]
                 out = visualize(out, regions, names)
             else:
-                out, ctx = process_face(out, face, doc, seg)
+                out, ctx = process_face(out, face, doc, seg, extras=dict(extras))
                 for stage in ("geometry", "cgi"):
-                    out, _ = process_face(out, face, doc, seg, stages=(stage,))
+                    out, _ = process_face(out, face, doc, seg, extras=dict(extras), stages=(stage,))
                 notes.extend(ctx.applied)
     if body.view == "split":
         mid = w // 2

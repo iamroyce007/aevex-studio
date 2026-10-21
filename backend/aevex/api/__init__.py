@@ -9,7 +9,7 @@ from fastapi import APIRouter
 router = APIRouter()
 
 for _name in (
-    "system", "controls", "projects", "media", "jobs", "analysis", "preview", "renders", "characters",
+    "system", "controls", "projects", "media", "jobs", "analysis", "preview", "marks", "renders", "characters",
     "references", "datasets", "models_registry", "voice", "accessories", "presets", "evaluation",
 ):
     try:

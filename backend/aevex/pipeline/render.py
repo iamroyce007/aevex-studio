@@ -41,7 +41,7 @@ features.register("temporal.stabilizer", "available",
 class FrameEditor:
     """Stateful per-video editor (temporal state lives here; one instance per render)."""
 
-    def __init__(self, analysis: Analysis, doc: EditDocument, width: int, height: int):
+    def __init__(self, analysis: Analysis, doc: EditDocument, width: int, height: int, features: list[dict] | None = None):
         self.a = analysis
         self.doc = doc
         self.w, self.h = width, height
@@ -52,7 +52,10 @@ class FrameEditor:
         self.need_seg = needs_segmentation(doc)
         self.cam = Camera.approximate(width, height)
         self.poses: dict[int, object] = {}
-        self.extras: dict = {"camera": self.cam, "temporal": {}, "w": width, "h": height}
+        from aevex.ml.feature_tracking.tracker import MarkTracker
+
+        self.extras: dict = {"camera": self.cam, "temporal": {}, "w": width, "h": height, "features": features or [],
+                             "mark_tracker": MarkTracker()}
         from aevex.ml.temporal.stabilizer import CorrectionStabilizer
 
         self.correction = CorrectionStabilizer(self.temporal_strength)
@@ -71,6 +74,7 @@ class FrameEditor:
         if cut:
             self.correction.reset()
             self.poses.clear()
+            self.extras["mark_tracker"].reset()
         out = image
         contexts = []
         for track in self.doc.targets.track_ids:
@@ -91,14 +95,14 @@ class FrameEditor:
                 if segm is not None:
                     seg = segm.segment(out, head_crop_box(lm, self.w, self.h))
             face = FaceFrame(idx, track, lm, self.a.obs_blend[i], pose, float(self.a.obs_presence[i]))
-            edited, ctx = process_face(out, face, self.doc, seg, extras={**self.extras, "track": track})
+            extras = {**self.extras, "track": track, "time": t}
+            edited, ctx = process_face(out, face, self.doc, seg, extras=extras)
             if stabilise and self.temporal_strength > 0:
                 edited = self.correction.stabilise(track, out, edited, ctx)
             if ctx.geometry or self._has_stage("geometry"):
-                edited, ctx = process_face(edited, face, self.doc, seg, extras={**self.extras, "track": track},
-                                           stages=("geometry",))
+                edited, ctx = process_face(edited, face, self.doc, seg, extras=extras, stages=("geometry",))
             if self._has_stage("cgi"):
-                edited, _ = process_face(edited, face, self.doc, seg, extras={**self.extras, "track": track}, stages=("cgi",))
+                edited, _ = process_face(edited, face, self.doc, seg, extras=extras, stages=("cgi",))
             out = edited
             contexts.append(ctx)
         return out, contexts
@@ -110,7 +114,7 @@ class FrameEditor:
 
 
 def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDocument, opts: ExportOptions, out_path: Path, *,
-                 frame_range: tuple[int, int] | None = None, max_side: int | None = None,
+                 frame_range: tuple[int, int] | None = None, max_side: int | None = None, features: list[dict] | None = None,
                  on_progress: Callable[[float], None] | None = None, should_cancel: Callable[[], bool] | None = None) -> dict:
     clip = None
     if frame_range is not None:
@@ -121,7 +125,7 @@ def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDoc
     plan = plan_export(opts, info, source, clip=clip)
     dec = FrameDecoder(source, info, depth=plan.process_depth, max_side=max_side,
                        start_time=clip[0] if clip else None, end_time=clip[1] if clip else None)
-    editor = FrameEditor(analysis, doc, dec.width, dec.height)
+    editor = FrameEditor(analysis, doc, dec.width, dec.height, features)
     total = (frame_range[1] - frame_range[0] + 1) if frame_range else analysis.frame_count
     edited_frames = 0
 
@@ -184,7 +188,10 @@ def render_job(ctx: JobContext) -> dict:
         with get_storage().local_copy(key) as src:
             out = work / f"render{plan_export(opts, info, Path(src)).extension}"
             try:
+                from aevex.pipeline.marks import features_for_project
+
                 stats = render_video(Path(src), info, analysis, doc, opts, out, frame_range=tuple(fr) if fr else None,
+                                     features=features_for_project(pid),
                                      max_side=1280 if preview else None, on_progress=ctx.progress, should_cancel=ctx.cancel_requested)
             except Cancelled:
                 raise JobCancelled()

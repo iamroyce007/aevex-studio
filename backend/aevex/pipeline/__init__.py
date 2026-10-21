@@ -11,7 +11,7 @@ def register_all() -> None:
         return
     from aevex.pipeline import ingest  # noqa: F401
 
-    for optional in ("analyze", "references", "datasets", "render", "voice", "training", "evaluation"):
+    for optional in ("analyze", "references", "datasets", "render", "marks", "voice", "training", "evaluation"):
         try:
             __import__(f"aevex.pipeline.{optional}")
         except ModuleNotFoundError as exc:
