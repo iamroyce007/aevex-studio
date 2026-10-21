@@ -10,7 +10,7 @@ router = APIRouter()
 
 for _name in (
     "system", "controls", "projects", "media", "jobs", "analysis", "preview", "marks", "renders", "characters",
-    "references", "datasets", "models_registry", "voice", "accessories", "presets", "evaluation",
+    "references", "datasets", "models_registry", "generative", "voice", "accessories", "presets", "evaluation",
 ):
     try:
         _mod = importlib.import_module(f"aevex.api.{_name}")

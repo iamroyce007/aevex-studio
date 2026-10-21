@@ -159,12 +159,20 @@ def profile_ids(doc: EditDocument) -> list[str]:
             if isinstance(st.params.get(k), str) and st.params.get(k)]
 
 
-def load_profiles(doc: EditDocument, notes: list[str] | None = None) -> dict[str, LoadedProfile]:
+def load_profiles(doc: EditDocument, notes: list[str] | None = None, project_id: str | None = None) -> dict[str, LoadedProfile]:
     """Profiles referenced by ``doc`` that are ready and whose character has active face-reference consent.
-    Consent is re-checked on every load, so revocation takes effect for the next render or preview."""
+    Consent is re-checked on every load, so revocation takes effect for the next render or preview.
+    Generated references (``gen-…``) belong to one project and are loaded only for that project."""
     out: dict[str, LoadedProfile] = {}
     notes = notes if notes is not None else []
     for pid in profile_ids(doc):
+        if pid.startswith("gen-"):
+            from aevex.pipeline.generative import load_generated
+
+            g = load_generated(pid, project_id, notes)
+            if g is not None:
+                out[pid] = g
+            continue
         with session_scope() as db:
             prof = db.get(AgeProfile, pid)
             if prof is None or prof.status != "ready" or not prof.features_key:

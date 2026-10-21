@@ -41,7 +41,8 @@ features.register("temporal.stabilizer", "available",
 class FrameEditor:
     """Stateful per-video editor (temporal state lives here; one instance per render)."""
 
-    def __init__(self, analysis: Analysis, doc: EditDocument, width: int, height: int, features: list[dict] | None = None):
+    def __init__(self, analysis: Analysis, doc: EditDocument, width: int, height: int, features: list[dict] | None = None,
+                 project_id: str | None = None):
         self.a = analysis
         self.doc = doc
         self.w, self.h = width, height
@@ -58,7 +59,7 @@ class FrameEditor:
                              "mark_tracker": MarkTracker(), "notes": []}
         from aevex.pipeline.profiles import load_profiles
 
-        self.extras["reference_profiles"] = load_profiles(doc, self.extras["notes"])
+        self.extras["reference_profiles"] = load_profiles(doc, self.extras["notes"], project_id)
         ref = doc.modules.get("reference")
         if ref is not None and ref.enabled and self.extras["reference_profiles"]:
             ref_p = module_params(doc, "reference", 0) or {}
@@ -122,6 +123,7 @@ class FrameEditor:
 
 def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDocument, opts: ExportOptions, out_path: Path, *,
                  frame_range: tuple[int, int] | None = None, max_side: int | None = None, features: list[dict] | None = None,
+                 project_id: str | None = None,
                  on_progress: Callable[[float], None] | None = None, should_cancel: Callable[[], bool] | None = None) -> dict:
     clip = None
     if frame_range is not None:
@@ -141,7 +143,7 @@ def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDoc
     plan = plan_export(opts, info, source, clip=clip, override_audio=override_audio)
     dec = FrameDecoder(source, info, depth=plan.process_depth, max_side=max_side,
                        start_time=clip[0] if clip else None, end_time=clip[1] if clip else None)
-    editor = FrameEditor(analysis, doc, dec.width, dec.height, features)
+    editor = FrameEditor(analysis, doc, dec.width, dec.height, features, project_id)
     total = (frame_range[1] - frame_range[0] + 1) if frame_range else analysis.frame_count
     edited_frames = 0
 
@@ -224,7 +226,7 @@ def render_job(ctx: JobContext) -> dict:
                 from aevex.pipeline.marks import features_for_project
 
                 stats = render_video(Path(src), info, analysis, doc, opts, out, frame_range=tuple(fr) if fr else None,
-                                     features=features_for_project(pid),
+                                     features=features_for_project(pid), project_id=pid,
                                      max_side=1280 if preview else None, on_progress=ctx.progress, should_cancel=ctx.cancel_requested)
             except Cancelled:
                 raise JobCancelled()
@@ -235,8 +237,13 @@ def render_job(ctx: JobContext) -> dict:
             out_asset = store_asset(db, path=out, key=f"projects/{pid}/renders/{ctx.job_id}{out.suffix}", kind=kind,
                                     owner_id=owner, project_id=pid, media_info=probe(out).to_dict(),
                                     filename=f"{project.name}_{'preview' if preview else 'render'}{out.suffix}")
+            from aevex.models import GeneratedReference
+            from aevex.pipeline.profiles import profile_ids
+
+            gens = [{"id": g.id, "provider": g.provider, "model": g.model}
+                    for g in (db.get(GeneratedReference, i) for i in profile_ids(doc) if i.startswith("gen-")) if g is not None]
             prov = provenance(doc, project, {"job_id": ctx.job_id, "output_sha256": out_asset.sha256, "range": fr,
-                                             "source_rights": rights_summary, **stats})
+                                             "source_rights": rights_summary, "generative_references": gens, **stats})
             pkey = f"projects/{pid}/renders/{ctx.job_id}.provenance.json"
             store_asset(db, path=_write_json(work / "provenance.json", prov), key=pkey, kind="provenance", owner_id=owner,
                         project_id=pid, filename="provenance.json")

@@ -13,7 +13,9 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="AEVEX_", env_file=".env", extra="ignore")
+    # .env files are read from the repository root and backend/ (whichever directory the server starts in)
+    model_config = SettingsConfigDict(env_prefix="AEVEX_", env_file=(BACKEND_ROOT.parent / ".env", BACKEND_ROOT / ".env", ".env"),
+                                      extra="ignore")
 
     env: Literal["development", "production", "test"] = "development"
     data_dir: Path = BACKEND_ROOT / "var"
@@ -21,6 +23,14 @@ class Settings(BaseSettings):
     datasets_dir: Path = BACKEND_ROOT.parent / "datasets"  # local, licensed character datasets (never in git)
     # Test-fixture base models/adapters validate infrastructure only; renders ignore them unless enabled
     allow_test_fixture_models: bool = False
+
+    # Google Gemini image models ("Nano Banana") for generative de-aging references (external service; opt-in per request)
+    gemini_api_key: str | None = None
+    gemini_image_model: str = "gemini-nano-banana-2.1"
+    gemini_fast_image_model: str = "gemini-3.1-flash-lite-image"
+    gemini_api_base: str = "https://generativelanguage.googleapis.com/v1beta"
+    gemini_timeout_s: float = 120.0
+    gemini_max_parallel: int = 4
 
     database_url: str = ""  # default: sqlite file under data_dir
     redis_url: str = "redis://localhost:6379/0"

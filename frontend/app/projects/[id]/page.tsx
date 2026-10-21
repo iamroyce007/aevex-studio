@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { use, useCallback, useEffect, useRef, useState } from "react";
+import GenerativePanel from "@/components/GenerativePanel";
 import Inspector from "@/components/Inspector";
 import MarksPanel from "@/components/MarksPanel";
 import RightsPanel from "@/components/RightsPanel";
@@ -112,7 +113,7 @@ export default function EditorPage({ params }: { params: Promise<{ id: string }>
         <div className="flex-1 min-h-0">
           {registry.data && (
             <Inspector registry={registry.data}
-              panelTop={{ voice: <VoicePanel projectId={id} hasAudio={!!p.audio || !!p.source?.media_info?.audio?.length} frameTimes={analysis.data?.frame_times ?? []} /> }}
+              panelTop={{ reference: <GenerativePanel projectId={id} />, voice: <VoicePanel projectId={id} hasAudio={!!p.audio || !!p.source?.media_info?.audio?.length} frameTimes={analysis.data?.frame_times ?? []} /> }}
               extraTabs={[
                 { id: "marks", label: "Marks", node: <MarksPanel projectId={id} /> },
                 ...(p.source ? [{ id: "rights", label: "Rights", node: <RightsPanel assetId={p.source.id} /> }] : []),

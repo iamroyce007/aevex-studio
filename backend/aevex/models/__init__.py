@@ -14,6 +14,7 @@ from aevex.models.character import (
 )
 from aevex.models.registry import AdapterRecord, BaseModelRecord, EvaluationReport, HumanRating, TrainingRun
 from aevex.models.rights import AssetRights
+from aevex.models.generative import GeneratedReference
 
 __all__ = [
     "Accessory",
@@ -30,6 +31,7 @@ __all__ = [
     "DatasetItem",
     "EvaluationReport",
     "FaceTrack",
+    "GeneratedReference",
     "HumanRating",
     "Job",
     "MediaAsset",
