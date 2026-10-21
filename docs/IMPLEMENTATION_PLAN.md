@@ -15,7 +15,7 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 3 | Face analysis | `tests/test_face_analysis.py`, `tests/test_regions.py` | ✅ |
 | 4 | Characters, consent, references, datasets | `tests/test_references.py` | ✅ |
 | 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests (`tests/test_edits.py`) | ✅ |
-| 6 | Facial firmness & geometry | Lip/eye landmark preservation tests | ⏳ |
+| 6 | Facial firmness & geometry | Lip/eye/nose pinning, fold-free field, locality (`tests/test_geometry.py`) | ✅ |
 | 7 | Reference-guided de-aging (Mode A) | Metric report on test footage | ⏳ |
 | 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence regression test | ⏳ |
 | 9 | Voice engine | Timing/sync/pitch/formant tests | ⏳ |
@@ -78,8 +78,11 @@ Status notes (honest labels, mirrored in the features ledger):
 
 **6. Firmness and geometry.**
 - Texture side: folds, jowl shadows, volume by light.
-- Geometry side: an expression-aware, 3D-aware deformation field (cheek lift, jowls, jawline,
-  lower face, brow and lower eyelid), with lips, eyes and jaw motion preserved.
+- Geometry side: an expression-aware deformation field (cheek lift, jowls, jawline, lower face,
+  double chin, neck, brow and lower eyelid), with eyes, iris, lips and nose pinned.
+- Status: geometry is labelled experimental. It is a bounded 2D landmark-driven field (≤ 0.06·IOD,
+  ≤ 30 % local stretch, Jacobian > 0.5). Turned-away sides move less (foreshortening), smiles and
+  jaw opening damp the lift. It is not a 3D facial model.
 
 **7. Reference-guided de-aging (Mode A).**
 - UV-space appearance transfer from age profiles, keeping current lighting and expressions.

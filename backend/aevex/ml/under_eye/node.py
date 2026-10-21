@@ -109,8 +109,27 @@ def apply(ctx: FaceContext, p: dict) -> None:
     ctx.commit(edited, np.maximum.reduce([ue, cf, oc]), box)
 
 
+def tightening(ctx: FaceContext, p: dict) -> None:
+    """Lower-eyelid tightening: lift the lid–cheek skin band slightly; the lid margin itself is pinned."""
+    t = float(p.get("tightening", 0) or 0) / 100.0
+    if not t:
+        return
+    from aevex.ml.face import mesh as M
+    from aevex.ml.facial_firmness.node import visibility
+    from aevex.ml.geometry_deformation.node import plan_for
+
+    plan = plan_for(ctx)
+    vis = visibility(ctx.lm)
+    for side, lower in (("R", M.R_EYE_LOWER), ("L", M.L_EYE_LOWER)):
+        lid = ctx.lm[lower[1:-1]]
+        w = float(np.linalg.norm(ctx.lm[lower[0]] - ctx.lm[lower[-1]]))
+        plan.add(lid + ctx.regions.ey * 0.3 * w, -ctx.regions.ey * 0.035 * ctx.iod * t * vis[side], 0.10 * ctx.iod)
+
+
 features.register("under_eye.tone", "available", "pigment vs geometric-shadow separation in Lab")
 features.register("under_eye.relief", "available", "low-frequency relief flattening (bags, hollows, rim)")
 features.register("under_eye.creases", "available", "elongation-weighted valley fill; pores preserved")
 
 NODE = register_node(Node("under_eye", "under_eye", "appearance", apply, active=active))
+GEOMETRY_NODE = register_node(Node("under_eye_geometry", "under_eye", "geometry", tightening,
+                                   active=lambda p: bool(float(p.get("tightening", 0) or 0))))
