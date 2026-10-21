@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0b0d10;
+  --color-panel: #12151a;
+  --color-panel-2: #171b21;
+  --color-line: #242a33;
+  --color-mute: #8a94a3;
+  --color-text: #e6e9ee;
+  --color-accent: #6ea8ff;
+  --color-accent-2: #9b7bff;
+  --color-ok: #3fcf8e;
+  --color-warn: #f2b84b;
+  --color-bad: #ef6b6b;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+html, body { background: var(--color-ink); color: var(--color-text); height: 100%; }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+* { scrollbar-width: thin; scrollbar-color: #2b323c transparent; }
+.checker {
+  background-image: linear-gradient(45deg, #15181d 25%, transparent 25%), linear-gradient(-45deg, #15181d 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #15181d 75%), linear-gradient(-45deg, transparent 75%, #15181d 75%);
+  background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
