@@ -3,17 +3,24 @@
 import { create } from "zustand";
 import type { ParamValue } from "./api";
 
-export interface ModuleState { enabled: boolean; params: Record<string, ParamValue> }
+export interface ModuleState {
+  enabled: boolean;
+  params: Record<string, ParamValue>;
+  left?: Record<string, ParamValue> | null;
+  right?: Record<string, ParamValue> | null;
+  link_sides?: boolean;
+}
+export type Side = "both" | "left" | "right";
 export interface EditDoc { version?: number; targets?: { track_ids: number[] }; modules: Record<string, ModuleState>; [k: string]: unknown }
 
 interface EditorState {
   doc: EditDoc;
   dirty: boolean;
   frame: number;
-  view: "after" | "before" | "split" | "masks";
+  view: "after" | "before" | "split" | "masks" | "mesh";
   setDoc: (d: EditDoc) => void;
-  setParam: (m: string, k: string, v: ParamValue) => void;
-  resetParam: (m: string, k: string) => void;
+  setParam: (m: string, k: string, v: ParamValue, side?: Side) => void;
+  resetParam: (m: string, k: string, side?: Side) => void;
   resetModule: (m: string) => void;
   toggleModule: (m: string, on: boolean) => void;
   applyPreset: (modules: Record<string, Record<string, ParamValue>> | null) => void;
@@ -29,18 +36,22 @@ export const useEditor = create<EditorState>((set) => ({
   frame: 0,
   view: "split",
   setDoc: (doc) => set({ doc: { ...doc, modules: doc.modules ?? {} }, dirty: false }),
-  setParam: (m, k, v) =>
+  setParam: (m, k, v, side = "both") =>
     set((s) => {
       const cur = s.doc.modules[m] ?? { enabled: true, params: {} };
-      return { dirty: true, doc: { ...s.doc, modules: { ...s.doc.modules, [m]: { ...cur, enabled: true, params: { ...cur.params, [k]: v } } } } };
+      const next: ModuleState = side === "both"
+        ? { ...cur, enabled: true, params: { ...cur.params, [k]: v } }
+        : { ...cur, enabled: true, link_sides: false, [side]: { ...(cur[side] ?? {}), [k]: v } };
+      return { dirty: true, doc: { ...s.doc, modules: { ...s.doc.modules, [m]: next } } };
     }),
-  resetParam: (m, k) =>
+  resetParam: (m, k, side = "both") =>
     set((s) => {
       const cur = s.doc.modules[m];
       if (!cur) return s;
-      const params = { ...cur.params };
-      delete params[k];
-      return { dirty: true, doc: { ...s.doc, modules: { ...s.doc.modules, [m]: { ...cur, params } } } };
+      const key = side === "both" ? "params" : side;
+      const dict = { ...(cur[key] ?? {}) };
+      delete dict[k];
+      return { dirty: true, doc: { ...s.doc, modules: { ...s.doc.modules, [m]: { ...cur, [key]: dict } } } };
     }),
   resetModule: (m) =>
     set((s) => {

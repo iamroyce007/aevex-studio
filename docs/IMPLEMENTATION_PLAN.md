@@ -84,6 +84,23 @@ Status notes (honest labels, mirrored in the features ledger):
   ≤ 30 % local stretch, Jacobian > 0.5). Turned-away sides move less (foreshortening), smiles and
   jaw opening damp the lift. It is not a 3D facial model.
 
+**6b. Face Geometry editor (chin, cheekbones, cheeks).** `aevex/ml/face_geometry/`, tests in
+`tests/test_face_geometry.py`, the "Geometry" tab in the editor.
+- **Shape:**
+  - Every control is a canonical-mesh displacement (cm, along the face's own axes), projected
+    through a per-frame similarity fit of the mesh to the frame's 3D landmarks (temporally smoothed).
+    Projection therefore appears as the head turns, and sizes stay constant while the actor talks.
+  - Lips, eyes and nose are pinned with adaptive falloff, and hair in front of the face is held.
+  - Smiles and jaw opening damp edits; identity preservation caps travel.
+  - A temporally stable fold guard keeps stacked edits orientation-preserving.
+- **Volume:** lighting-relative highlight/shadow on skin only (beards untouched). Geometry,
+  Appearance and Hybrid modes.
+- **Other:** independent left/right editing, chin and cheek symmetry, and reference matching to the
+  selected age profile's frontal contour (2D only: projection is not recoverable from 2D references).
+- **Status:** `geometry.face_shape` is experimental (MediaPipe canonical mesh, Apache-2.0; FLAME is
+  not used, its licence is non-commercial). Generative refinement and remote-GPU 3D reconstruction
+  are not integrated.
+
 **7. Reference-guided de-aging (Mode A).**
 - UV-space appearance transfer from age profiles, keeping current lighting and expressions.
 - Target-age interpolation between profiles.

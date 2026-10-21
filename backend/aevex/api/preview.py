@@ -34,7 +34,7 @@ _seg_lock = threading.Lock()
 class PreviewRequest(BaseModel):
     frame: int = Field(ge=0)
     document: dict | None = None
-    view: Literal["after", "before", "split", "masks"] = "after"
+    view: Literal["after", "before", "split", "masks", "mesh"] = "after"
     masks: list[str] = Field(default_factory=list)
     max_side: int = Field(1280, ge=128, le=4096)
     source: bool = False  # full-resolution source instead of the proxy
@@ -83,7 +83,7 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
 
     extras = {"features": features_for_project(project.id), "time": float(a.frame_times[body.frame]), "notes": notes}
     extras["reference_profiles"] = load_profiles(doc, notes)
-    if body.view != "before":
+    if body.view not in ("before",):
         need_seg = needs_segmentation(doc) or body.view == "masks"
         for track in doc.targets.track_ids:
             i = a.observation(body.frame, track)
@@ -104,10 +104,24 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
                 out, ctx = process_face(out, face, doc, seg, extras=dict(extras))
                 from aevex.pipeline.graph import has_stage_work
 
+                notes.extend(ctx.applied)
                 for stage in ("geometry", "cgi"):
                     if has_stage_work(doc, stage):
-                        out, _ = process_face(out, face, doc, seg, extras=dict(extras), stages=(stage,))
-                notes.extend(ctx.applied)
+                        out, sctx = process_face(out, face, doc, seg, extras=dict(extras), stages=(stage,))
+                        notes.extend(sctx.applied)
+    if body.view == "mesh":  # tracked face mesh over the edited frame (region/landmark inspection)
+        from aevex.ml.face.mesh import canonical_mesh
+
+        tris = canonical_mesh().triangles
+        overlay = out.copy()
+        for track in doc.targets.track_ids:
+            i = a.observation(body.frame, track)
+            if i is None:
+                continue
+            lm = a.landmarks_px(i, w, h)[:468, :2]
+            polys = [np.round(lm[t] * 4).astype(np.int32) for t in tris]
+            cv2.polylines(overlay, polys, True, (255, 200, 90), 1, cv2.LINE_AA, shift=2)
+        out = cv2.addWeighted(overlay, 0.45, out, 0.55, 0)
     if body.view == "split":
         mid = w // 2
         out = np.concatenate([frame[:, :mid], out[:, mid:]], axis=1)

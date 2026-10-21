@@ -4,9 +4,9 @@ import * as Slider from "@radix-ui/react-slider";
 import * as Tabs from "@radix-ui/react-tabs";
 import { useState } from "react";
 import type { Control, FeatureStatus, Module, ParamValue, Registry } from "@/lib/api";
-import { useEditor } from "@/lib/store";
+import { type Side, useEditor } from "@/lib/store";
 
-const PANELS: [string, string][] = [["core", "Core"], ["advanced", "Micro-detail"], ["reference", "Reference"], ["voice", "Voice"], ["output", "Output"]];
+const PANELS: [string, string][] = [["core", "Core"], ["geometry", "Geometry"], ["advanced", "Micro-detail"], ["reference", "Reference"], ["voice", "Voice"], ["output", "Output"]];
 const CHIP: Record<string, string> = { experimental: "bg-warn/15 text-warn", unavailable: "bg-bad/15 text-bad", planned: "bg-mute/15 text-mute" };
 
 function StatusChip({ st }: { st?: FeatureStatus }) {
@@ -14,10 +14,18 @@ function StatusChip({ st }: { st?: FeatureStatus }) {
   return <span title={st.reason} className={`ml-2 px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide ${CHIP[st.status]}`}>{st.status}</span>;
 }
 
-function ControlRow({ m, c, st }: { m: Module; c: Control; st?: FeatureStatus }) {
-  const value = useEditor((s) => s.doc.modules[m.id]?.params[c.id]);
-  const setParam = useEditor((s) => s.setParam);
-  const resetParam = useEditor((s) => s.resetParam);
+function ControlRow({ m, c, st, side }: { m: Module; c: Control; st?: FeatureStatus; side: Side }) {
+  const value = useEditor((s) => {
+    const ms = s.doc.modules[m.id];
+    if (!ms) return undefined;
+    const own = side === "both" ? undefined : ms[side]?.[c.id];
+    return own !== undefined ? own : ms.params[c.id];
+  });
+  const set = useEditor((s) => s.setParam);
+  const reset = useEditor((s) => s.resetParam);
+  const sideAware = m.sided && c.keyframable && c.kind !== "select";
+  const setParam = (mm: string, k: string, v: ParamValue) => set(mm, k, v, sideAware ? side : "both");
+  const resetParam = (mm: string, k: string) => reset(mm, k, sideAware ? side : "both");
   const disabled = st?.status === "unavailable" || st?.status === "planned";
   const v = (value ?? c.default) as ParamValue;
   const changed = value !== undefined && value !== c.default;
@@ -63,7 +71,8 @@ function ModuleCard({ m, features }: { m: Module; features: Registry["features"]
   const state = useEditor((s) => s.doc.modules[m.id]);
   const toggle = useEditor((s) => s.toggleModule);
   const reset = useEditor((s) => s.resetModule);
-  const [open, setOpen] = useState(m.panel === "core");
+  const [open, setOpen] = useState(m.panel === "core" || m.panel === "geometry");
+  const [side, setSide] = useState<Side>("both");
   const groups = Array.from(new Set(m.controls.map((c) => c.group || "")));
   const active = !!state && state.enabled && Object.keys(state.params).length > 0;
   return (
@@ -86,10 +95,20 @@ function ModuleCard({ m, features }: { m: Module; features: Registry["features"]
       {open && (
         <div className="px-3 pb-3">
           {m.description && <p className="text-[11px] text-mute mb-1">{m.description}</p>}
+          {m.sided && (
+            <div className="flex gap-1 my-1.5" title="Edit both sides together, or the subject's left/right independently">
+              {(["both", "left", "right"] as Side[]).map((sd) => (
+                <button key={sd} onClick={() => setSide(sd)}
+                        className={`flex-1 text-[11px] py-1 rounded border ${side === sd ? "border-accent text-text" : "border-line text-mute"}`}>
+                  {sd === "both" ? "Both sides" : `Subject's ${sd}`}
+                </button>
+              ))}
+            </div>
+          )}
           {groups.map((g) => (
             <div key={g}>
               {g && groups.length > 1 && <div className="text-[10px] uppercase tracking-wider text-mute mt-2">{g}</div>}
-              {m.controls.filter((c) => (c.group || "") === g).map((c) => <ControlRow key={c.id} m={m} c={c} st={features[c.feature]} />)}
+              {m.controls.filter((c) => (c.group || "") === g).map((c) => <ControlRow key={c.id} m={m} c={c} st={features[c.feature]} side={side} />)}
             </div>
           ))}
         </div>

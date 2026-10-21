@@ -30,4 +30,15 @@ export const PRESETS: Preset[] = [
       under_eye: { tightening: 70 },
     },
   },
+  {
+    id: "younger_lower_face", label: "Younger lower face",
+    modules: {
+      face_geometry: { mode: "hybrid", sagging_reduction: 70, volume_restoration: 60, midface_volume: 40, hollow_cheeks: -50,
+                       chin_jaw_transition: 50, cheekbone_prominence: 30 },
+    },
+  },
+  {
+    id: "defined_jaw", label: "Defined jaw (V)",
+    modules: { face_geometry: { mode: "hybrid", v_square: -60, chin_taper: 40, chin_jaw_transition: 60, cheek_contour: 40 } },
+  },
 ];

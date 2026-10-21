@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Analysis, previewFrame } from "@/lib/api";
 import { useEditor } from "@/lib/store";
 
-const VIEWS = [["before", "Before"], ["after", "After"], ["split", "Split"], ["masks", "Masks"]] as const;
+const VIEWS = [["before", "Before"], ["after", "After"], ["split", "Split"], ["mesh", "Mesh"], ["masks", "Masks"]] as const;
 
 export default function Viewer({ projectId, analysis }: { projectId: string; analysis: Analysis }) {
   const { doc, frame, view, setFrame, setView } = useEditor();

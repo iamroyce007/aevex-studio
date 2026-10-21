@@ -51,7 +51,9 @@ def test_geometry_moves_the_face_but_pins_eyes_lips_and_nose(face):
     assert "firmness_geometry" in ctx.applied and "geometry" in ctx.applied
     iod = ctx.iod
     assert ctx.geometry["max_disp_px"] > 0.02 * iod  # visibly reshapes
-    assert ctx.geometry["max_disp_px"] <= 0.09 * iod + 1e-3  # hard cap
+    from aevex.ml.geometry_deformation.node import MAX_DISP
+
+    assert ctx.geometry["max_disp_px"] <= MAX_DISP * iod + 1e-3  # hard cap
     assert disp_at(ctx, M.R_EYE + M.L_EYE + [468, 473]).max() < 0.004 * iod
     assert disp_at(ctx, M.LIPS_INNER).max() < 0.004 * iod
     assert disp_at(ctx, M.LIPS_OUTER).max() < 0.006 * iod

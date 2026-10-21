@@ -47,8 +47,8 @@ class Node:
 NODES: list[Node] = []
 ORDER = [
     "skin_details", "marks", "under_eye", "age", "skin", "reference", "neck", "eyes", "eyebrows", "eyelashes", "hair",
-    "firmness_texture", "eyebrows_shape", "under_eye_geometry", "firmness_geometry", "reference_geometry", "geometry",
-    "accessories",
+    "face_geometry_appearance", "firmness_texture", "eyebrows_shape", "under_eye_geometry", "firmness_geometry",
+    "reference_geometry", "face_geometry", "geometry", "accessories",
 ]
 
 
@@ -158,7 +158,8 @@ def process_face(frame: np.ndarray, face: FaceFrame, doc: EditDocument, seg: Seg
     for stage in stages:
         for node in nodes_for(doc, stage):
             p = ctx.params(node.module) or {}
-            if not node.active(p):
+            if not node.active(p) and not (node.sided and any(
+                    node.active(ctx.params(node.module, side) or {}) for side in ("left", "right"))):
                 continue
             gate = _gate(ctx, node.module) if stage == "appearance" else None
             before = ctx.work.copy() if gate is not None else None
@@ -194,7 +195,7 @@ def load_modules() -> None:
     import importlib
 
     for name in ("skin_details", "skin_marks", "under_eye", "transforms.skin", "transforms.age", "transforms.eyes",
-                 "transforms.hair", "transforms.neck", "eyebrows", "eyelashes", "facial_firmness", "geometry_deformation",
+                 "transforms.hair", "transforms.neck", "eyebrows", "eyelashes", "facial_firmness", "face_geometry", "geometry_deformation",
                  "face_deaging", "feature_tracking.masks"):
         try:
             importlib.import_module(f"aevex.ml.{name}.node" if "." not in name else f"aevex.ml.{name}")

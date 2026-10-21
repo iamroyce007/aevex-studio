@@ -256,15 +256,16 @@ def _similarity(src: np.ndarray, dst: np.ndarray) -> tuple[float, np.ndarray, np
     return scale, r, md - scale * ms @ r.T
 
 
-def geometry(ctx: FaceContext, p: dict) -> None:
-    gp = _v(p, "geometry_preservation", 90)
-    if gp >= 1.0:
-        return
-    model = resolve(ctx, p)
-    if model is None or model.shape is None:
-        return
+def contour_toward_profile(ctx: FaceContext, model: ProfileModel, strength: float,
+                           keep: list[int] | None = None) -> tuple[np.ndarray, np.ndarray] | None:
+    """(points, displacements) moving this frame's face contour toward the profile's frontal contour.
+
+    Profile and frame are compared in an eye/nose-aligned frontal frame (similarity fit on stable
+    points); only near-frontal views compare reliably, so turned heads are damped, and points below
+    the mouth follow jaw opening and smiles instead of being corrected toward a neutral shape."""
+    if model.shape is None or strength <= 0:
+        return None
     from aevex.ml.facial_firmness.node import visibility
-    from aevex.ml.geometry_deformation.node import plan_for
 
     cur = frontal_shape(ctx.lm)
     n = len(STABLE)
@@ -274,14 +275,31 @@ def geometry(ctx: FaceContext, p: dict) -> None:
     ex, ey, iod = ctx.regions.ex, ctx.regions.ey, ctx.iod
     disp = (delta[:, :1] * ex + delta[:, 1:] * ey) * iod
     pts = ctx.lm[CONTOUR]
-    vis = min(visibility(ctx.lm).values())  # only near-frontal views are compared reliably
+    vis = min(visibility(ctx.lm).values())
     jaw = float(np.clip(max(ctx.blend_shape("jawOpen"), ctx.blend_shape("mouthSmileLeft"), ctx.blend_shape("mouthSmileRight")), 0, 1))
     below_mouth = ((pts - ctx.lm[M.R_MOUTH]) @ ey) > 0
     damp = np.where(below_mouth, 1 - jaw, 1.0)[:, None]
-    disp = disp * (1 - gp) * vis * damp
+    disp = disp * strength * vis * damp
     mag = np.linalg.norm(disp, axis=1, keepdims=True)
     disp *= np.minimum(1.0, 0.04 * iod / np.maximum(mag, 1e-6))
-    plan_for(ctx).add(pts, disp, 0.12 * iod)
+    if keep is not None:
+        sel = np.isin(np.asarray(CONTOUR), keep)
+        pts, disp = pts[sel], disp[sel]
+    return pts, disp
+
+
+def geometry(ctx: FaceContext, p: dict) -> None:
+    gp = _v(p, "geometry_preservation", 90)
+    if gp >= 1.0:
+        return
+    model = resolve(ctx, p)
+    if model is None:
+        return
+    from aevex.ml.geometry_deformation.node import plan_for
+
+    out = contour_toward_profile(ctx, model, 1 - gp)
+    if out is not None:
+        plan_for(ctx).add(out[0], out[1], 0.12 * ctx.iod)
 
 
 features.register("reference.deaging", "experimental",
