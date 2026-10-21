@@ -2,8 +2,9 @@
 
 import * as Slider from "@radix-ui/react-slider";
 import * as Tabs from "@radix-ui/react-tabs";
-import { useState } from "react";
+import React, { useState } from "react";
 import type { Control, FeatureStatus, Module, ParamValue, Registry } from "@/lib/api";
+import { evaluate, type Interp, isAnimated, removeKey, setKey, type Stored } from "@/lib/keyframes";
 import { type Side, useEditor } from "@/lib/store";
 
 const PANELS: [string, string][] = [["core", "Core"], ["geometry", "Geometry"], ["advanced", "Micro-detail"], ["reference", "Reference"], ["voice", "Voice"], ["output", "Output"]];
@@ -15,27 +16,54 @@ function StatusChip({ st }: { st?: FeatureStatus }) {
 }
 
 function ControlRow({ m, c, st, side }: { m: Module; c: Control; st?: FeatureStatus; side: Side }) {
-  const value = useEditor((s) => {
+  const frame = useEditor((s) => s.frame);
+  const stored = useEditor((s) => {
     const ms = s.doc.modules[m.id];
     if (!ms) return undefined;
     const own = side === "both" ? undefined : ms[side]?.[c.id];
-    return own !== undefined ? own : ms.params[c.id];
+    return (own !== undefined ? own : ms.params[c.id]) as Stored | undefined;
   });
   const set = useEditor((s) => s.setParam);
   const reset = useEditor((s) => s.resetParam);
   const sideAware = m.sided && c.keyframable && c.kind !== "select";
-  const setParam = (mm: string, k: string, v: ParamValue) => set(mm, k, v, sideAware ? side : "both");
-  const resetParam = (mm: string, k: string) => reset(mm, k, sideAware ? side : "both");
+  const sd = sideAware ? side : "both";
+  const animated = isAnimated(stored);
+  const value = evaluate(stored, frame);
+  const numeric = c.kind === "slider" || c.kind === "bipolar" || c.kind === "number";
+  const keyHere = animated ? stored.keyframes.find((k) => k.frame === frame) : undefined;
+  const setParam = (mm: string, k: string, v: ParamValue) =>
+    set(mm, k, animated && numeric ? setKey(stored, frame, Number(v), Number(c.default)) : v, sd);
+  const resetParam = (mm: string, k: string) => reset(mm, k, sd);
+  const toggleKey = () => {
+    if (animated && keyHere) {
+      const next = removeKey(stored, frame);
+      if (next === undefined) reset(m.id, c.id, sd); else set(m.id, c.id, next, sd);
+    } else {
+      set(m.id, c.id, setKey(stored, frame, Number(value ?? c.default), Number(c.default)), sd);
+    }
+  };
+  const cycleInterp = () => {
+    if (!animated || !keyHere) return;
+    const order: Interp[] = ["linear", "ease", "hold"];
+    const nextInterp = order[(order.indexOf(keyHere.interp) + 1) % order.length];
+    set(m.id, c.id, { keyframes: stored.keyframes.map((k) => (k.frame === frame ? { ...k, interp: nextInterp } : k)) }, sd);
+  };
   const disabled = st?.status === "unavailable" || st?.status === "planned";
   const v = (value ?? c.default) as ParamValue;
-  const changed = value !== undefined && value !== c.default;
+  const changed = stored !== undefined && stored !== c.default;
   return (
     <div className={`py-2 ${disabled ? "opacity-45" : ""}`} title={disabled ? st?.reason : c.help || undefined}>
       <div className="flex items-center text-xs">
         <span className="text-text/90">{c.label}</span>
         <StatusChip st={st} />
         <span className="ml-auto font-mono text-mute">{c.kind === "slider" || c.kind === "bipolar" || c.kind === "number" ? `${Math.round(Number(v))}${c.unit ? " " + c.unit : ""}` : ""}</span>
-        {changed && <button className="ml-2 text-mute hover:text-accent" onClick={() => resetParam(m.id, c.id)} title="Reset">↺</button>}
+        {numeric && c.keyframable && !disabled && (
+          <button onClick={toggleKey} title={keyHere ? "Remove keyframe at this frame" : "Add keyframe at this frame"}
+                  className={`ml-2 text-[11px] ${keyHere ? "text-warn" : animated ? "text-accent" : "text-mute hover:text-text"}`}>◆</button>
+        )}
+        {keyHere && <button onClick={cycleInterp} title="Interpolation to the next keyframe" className="ml-1 text-[10px] text-mute hover:text-text">{keyHere.interp}</button>}
+        {animated && <span className="ml-1 text-[10px] text-mute">{stored.keyframes.length}k</span>}
+        {changed && <button className="ml-2 text-mute hover:text-accent" onClick={() => resetParam(m.id, c.id)} title="Reset (removes keyframes)">↺</button>}
       </div>
       {(c.kind === "slider" || c.kind === "bipolar" || c.kind === "number") && (
         <Slider.Root className="relative flex items-center h-5 mt-1 select-none touch-none" disabled={disabled}
@@ -117,11 +145,15 @@ function ModuleCard({ m, features }: { m: Module; features: Registry["features"]
   );
 }
 
-export default function Inspector({ registry }: { registry: Registry }) {
+export interface ExtraTab { id: string; label: string; node: React.ReactNode }
+
+export default function Inspector({ registry, extraTabs = [], panelTop = {} }: {
+  registry: Registry; extraTabs?: ExtraTab[]; panelTop?: Record<string, React.ReactNode>;
+}) {
   return (
     <Tabs.Root defaultValue="core" className="flex flex-col h-full">
-      <Tabs.List className="flex border-b border-line text-xs">
-        {PANELS.map(([id, label]) => (
+      <Tabs.List className="flex flex-wrap border-b border-line text-xs">
+        {[...PANELS, ...extraTabs.map((t) => [t.id, t.label] as [string, string])].map(([id, label]) => (
           <Tabs.Trigger key={id} value={id} className="flex-1 py-2 text-mute data-[state=active]:text-text data-[state=active]:border-b-2 data-[state=active]:border-accent">
             {label}
           </Tabs.Trigger>
@@ -129,8 +161,12 @@ export default function Inspector({ registry }: { registry: Registry }) {
       </Tabs.List>
       {PANELS.map(([id]) => (
         <Tabs.Content key={id} value={id} className="flex-1 overflow-y-auto">
+          {panelTop[id]}
           {registry.modules.filter((m) => m.panel === id).map((m) => <ModuleCard key={m.id} m={m} features={registry.features} />)}
         </Tabs.Content>
+      ))}
+      {extraTabs.map((t) => (
+        <Tabs.Content key={t.id} value={t.id} className="flex-1 overflow-y-auto">{t.node}</Tabs.Content>
       ))}
     </Tabs.Root>
   );

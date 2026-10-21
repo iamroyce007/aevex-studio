@@ -16,6 +16,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <nav className="text-sm text-mute flex gap-4">
               <Link href="/" className="hover:text-text">Projects</Link>
+              <Link href="/characters" className="hover:text-text">Characters</Link>
+              <Link href="/models" className="hover:text-text">Models</Link>
             </nav>
             <div className="ml-auto text-xs text-mute">Outputs carry AI-modification disclosure metadata</div>
           </header>

@@ -3,6 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Inspector from "@/components/Inspector";
+import MarksPanel from "@/components/MarksPanel";
+import RightsPanel from "@/components/RightsPanel";
+import VoicePanel from "@/components/VoicePanel";
 import RenderPanel from "@/components/RenderPanel";
 import Viewer from "@/components/Viewer";
 import { abs, type Analysis, api, type Project, type Registry } from "@/lib/api";
@@ -98,12 +101,24 @@ export default function EditorPage({ params }: { params: Promise<{ id: string }>
           })}
         </div>
         <div className="flex-1 min-h-0">
-          {analysis.data && analysis.data.tracks.length > 0 && <Viewer projectId={id} analysis={analysis.data} />}
+          {analysis.data && analysis.data.tracks.length > 0 && registry.data && (
+            <Viewer projectId={id} analysis={analysis.data}
+                    paintModules={registry.data.modules.filter((m) => !["voice", "temporal", "reference"].includes(m.id)).map((m) => ({ id: m.id, label: m.label }))} />
+          )}
           {analysis.data && analysis.data.tracks.length === 0 && <div className="p-6 text-mute text-sm">No faces were found in this clip.</div>}
         </div>
       </section>
       <aside className="flex flex-col min-h-0 bg-panel">
-        <div className="flex-1 min-h-0">{registry.data && <Inspector registry={registry.data} />}</div>
+        <div className="flex-1 min-h-0">
+          {registry.data && (
+            <Inspector registry={registry.data}
+              panelTop={{ voice: <VoicePanel projectId={id} hasAudio={!!p.audio || !!p.source?.media_info?.audio?.length} frameTimes={analysis.data?.frame_times ?? []} /> }}
+              extraTabs={[
+                { id: "marks", label: "Marks", node: <MarksPanel projectId={id} /> },
+                ...(p.source ? [{ id: "rights", label: "Rights", node: <RightsPanel assetId={p.source.id} /> }] : []),
+              ]} />
+          )}
+        </div>
         <div className="border-t border-line max-h-[45%] overflow-y-auto"><RenderPanel projectId={id} onSave={save} /></div>
       </aside>
     </main>

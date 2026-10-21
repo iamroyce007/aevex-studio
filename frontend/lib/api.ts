@@ -51,3 +51,8 @@ export async function previewFrame(projectId: string, body: object, signal?: Abo
   if (!r.ok) throw new Error(`${r.status}: ${(await r.text()).slice(0, 300)}`);
   return { url: URL.createObjectURL(await r.blob()), notes: r.headers.get("X-Aevex-Notes") ?? "" };
 }
+
+export interface Character {
+  id: string; display_name: string; description: string; birth_date: string | null; birth_date_source: string | null;
+  retention_days: number; status: string; created_at: string; role: string; consent: Record<string, boolean>; counts: Record<string, number>;
+}
