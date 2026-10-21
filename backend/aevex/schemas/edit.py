@@ -39,13 +39,15 @@ class MaskStroke(BaseModel):
 
     The server anchors each point to the tracked face (mesh triangle + barycentric, or face-local
     affine coordinates outside the mesh) so the mask follows the face across frames.
+    'add' limits the owning module's effect to its add strokes, 'subtract' removes it under the
+    stroke, 'protect' shields the area from every module (see aevex.ml.feature_tracking.masks).
     """
 
     id: str
     frame: int = Field(ge=0)
     mode: Literal["add", "subtract", "protect"] = "add"
     points: list[tuple[float, float]] = Field(min_length=1)
-    radius: float = Field(0.02, gt=0, le=0.5)  # fraction of inter-ocular distance ×10 (see feature_tracking)
+    radius: float = Field(0.08, gt=0, le=1.0)  # brush radius in units of inter-ocular distance
     feather: float = Field(0.5, ge=0, le=1)
     anchors: list[dict] = Field(default_factory=list)  # filled by the server
     target: str = ""  # optional sub-target, e.g. "acne" or "eyebrows.left"

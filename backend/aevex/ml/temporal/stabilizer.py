@@ -20,8 +20,8 @@ FLOW_IOD = 64.0  # flow computed at a scale where inter-ocular distance ≈ 64 p
 
 @dataclass
 class _State:
-    gray: np.ndarray  # small-scale grayscale of the full previous ROI
-    delta: np.ndarray  # full-res float32 correction in frame coordinates (ROI crop)
+    small: np.ndarray  # grayscale of the whole previous frame at ``scale`` (frame-aligned grid)
+    delta: np.ndarray  # full-res float32 correction (ROI crop)
     roi: tuple[int, int, int, int]
     scale: float
 
@@ -36,60 +36,64 @@ class CorrectionStabilizer:
         self.state.clear()
 
     @staticmethod
-    def _gray(img: np.ndarray, roi, scale) -> np.ndarray:
-        x0, y0, x1, y1 = roi
-        crop = img[y0:y1, x0:x1]
-        if crop.dtype != np.uint8:
-            crop = (crop >> 8).astype(np.uint8)
-        g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-        return cv2.resize(g, (max(int((x1 - x0) * scale), 8), max(int((y1 - y0) * scale), 8)), interpolation=cv2.INTER_AREA)
+    def _small(img: np.ndarray, scale: float) -> np.ndarray:
+        if img.dtype != np.uint8:
+            img = (img >> 8).astype(np.uint8)
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        h, w = g.shape
+        return cv2.resize(g, (max(int(round(w * scale)), 8), max(int(round(h * scale)), 8)), interpolation=cv2.INTER_AREA)
 
     def stabilise(self, track: int, original: np.ndarray, edited: np.ndarray, ctx) -> np.ndarray:
         if self.max_w <= 0:
             return edited
         roi = ctx.roi
         x0, y0, x1, y1 = roi
+        H, W = original.shape[:2]
+        prev = self.state.get(track)
         scale = min(1.0, FLOW_IOD / max(ctx.iod, 1.0))
+        if prev is not None and abs(prev.scale - scale) / scale < 0.25:
+            scale = prev.scale  # same small grid as the previous frame, so the two images are aligned
+        else:
+            prev = None
         maxv = 255.0 if original.dtype == np.uint8 else 65535.0
         delta = (edited[y0:y1, x0:x1].astype(np.float32) - original[y0:y1, x0:x1].astype(np.float32)) / maxv
-        gray = self._gray(original, roi, scale)
-        prev = self.state.get(track)
+        small = self._small(original, scale)
+        sx, sy = small.shape[1] / W, small.shape[0] / H  # exact small-grid scale per axis
         out_delta = delta
-        if prev is not None and abs(prev.scale - scale) / scale < 0.25:
-            # previous gray/delta re-expressed in the current ROI's coordinates (ROIs move with the face)
+        if prev is not None and prev.small.shape == small.shape:
+            # flow on the small grid around the union of both ROIs (frame-aligned in both images)
+            ux0, uy0 = min(x0, prev.roi[0]), min(y0, prev.roi[1])
+            ux1, uy1 = max(x1, prev.roi[2]), max(y1, prev.roi[3])
+            cx0, cy0 = max(int(np.floor(ux0 * sx)) - 2, 0), max(int(np.floor(uy0 * sy)) - 2, 0)
+            cx1, cy1 = min(int(np.ceil(ux1 * sx)) + 2, small.shape[1]), min(int(np.ceil(uy1 * sy)) + 2, small.shape[0])
+            cur_g = np.ascontiguousarray(small[cy0:cy1, cx0:cx1])
+            prev_g = np.ascontiguousarray(prev.small[cy0:cy1, cx0:cx1])
+            bw = self._dis.calc(cur_g, prev_g, None)  # current → previous
+            fw = self._dis.calc(prev_g, cur_g, None)
+            h, w = cur_g.shape
+            gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
+            mx, my = gx + bw[..., 0], gy + bw[..., 1]
+            fw_at = cv2.remap(fw, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=1e3)
+            fb_err = np.linalg.norm(bw + fw_at, axis=2)
+            warped_g = cv2.remap(prev_g, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            photo_err = np.abs(warped_g.astype(np.float32) - cur_g.astype(np.float32))
+            valid = (np.exp(-(fb_err / 0.6) ** 2) * np.exp(-(photo_err / 10.0) ** 2)).astype(np.float32)
+            # sample flow and validity exactly at every full-res ROI pixel (pixel centres on the small grid)
+            fx, fy = np.meshgrid(np.arange(x0, x1, dtype=np.float32), np.arange(y0, y1, dtype=np.float32))
+            u = (fx + 0.5) * sx - 0.5 - cx0
+            v = (fy + 0.5) * sy - 0.5 - cy0
+            flow = cv2.remap(bw, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            valid_full = cv2.remap(valid, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            # previous delta lives in frame coordinates; warp it to the current pixels
+            canvas_d = np.zeros((H, W, 3), np.float32)
             px0, py0, px1, py1 = prev.roi
-            H, W = original.shape[:2]
-            canvas_g = np.zeros((int(H * scale) + 2, int(W * scale) + 2), np.uint8)
-            gx0, gy0 = int(px0 * scale), int(py0 * scale)
-            ph, pw = prev.gray.shape
-            canvas_g[gy0:gy0 + ph, gx0:gx0 + pw] = prev.gray[: canvas_g.shape[0] - gy0, : canvas_g.shape[1] - gx0]
-            cx0, cy0 = int(x0 * scale), int(y0 * scale)
-            prev_g = np.ascontiguousarray(canvas_g[cy0:cy0 + gray.shape[0], cx0:cx0 + gray.shape[1]])
-            if prev_g.shape == gray.shape:
-                bw = self._dis.calc(gray, prev_g, None)  # current → previous
-                fw = self._dis.calc(prev_g, gray, None)
-                h, w = gray.shape
-                gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
-                mx, my = gx + bw[..., 0], gy + bw[..., 1]
-                fw_at = cv2.remap(fw, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=1e3)
-                fb_err = np.linalg.norm(bw + fw_at, axis=2)
-                warped_g = cv2.remap(prev_g, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-                photo_err = np.abs(warped_g.astype(np.float32) - gray.astype(np.float32))
-                valid = np.exp(-(fb_err / 0.6) ** 2) * np.exp(-(photo_err / 10.0) ** 2)
-                # warp previous full-res delta
-                canvas_d = np.zeros((H, W, 3), np.float32)
-                canvas_d[py0:py1, px0:px1] = prev.delta
-                prev_d = canvas_d[y0:y1, x0:x1]
-                full_h, full_w = y1 - y0, x1 - x0
-                flow_full = cv2.resize(bw, (full_w, full_h), interpolation=cv2.INTER_LINEAR) / scale
-                fx, fy = np.meshgrid(np.arange(full_w, dtype=np.float32), np.arange(full_h, dtype=np.float32))
-                warped_d = cv2.remap(prev_d, fx + flow_full[..., 0], fy + flow_full[..., 1], cv2.INTER_LINEAR,
-                                     borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-                valid_full = cv2.resize(valid, (full_w, full_h), interpolation=cv2.INTER_LINEAR)
-                active = (np.abs(delta).max(axis=2) > 1e-4) | (np.abs(warped_d).max(axis=2) > 1e-4)
-                wgt = (self.max_w * valid_full * active)[..., None]
-                out_delta = delta * (1 - wgt) + warped_d * wgt
-        self.state[track] = _State(gray, out_delta, roi, scale)
+            canvas_d[py0:py1, px0:px1] = prev.delta
+            warped_d = cv2.remap(canvas_d, fx + flow[..., 0] / sx, fy + flow[..., 1] / sy, cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            active = (np.abs(delta).max(axis=2) > 1e-4) | (np.abs(warped_d).max(axis=2) > 1e-4)
+            wgt = (self.max_w * valid_full * active)[..., None]
+            out_delta = delta * (1 - wgt) + warped_d * wgt
+        self.state[track] = _State(small, out_delta, roi, scale)
         result = edited.copy()
         base = original[y0:y1, x0:x1].astype(np.float32) / maxv
         result[y0:y1, x0:x1] = (np.clip(base + out_delta, 0, 1) * maxv + 0.5).astype(original.dtype)

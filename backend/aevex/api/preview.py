@@ -13,7 +13,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from aevex.api.analysis import project_analysis
+from aevex.api.analysis import anchor_strokes, project_analysis
 from aevex.api.deps import job_out
 from aevex.core.db import get_db
 from aevex.core.security import get_current_user, require_project
@@ -67,6 +67,7 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
         doc = EditDocument.model_validate(body.document if body.document is not None else (project.edit_document or {}))
     except ValidationError as exc:
         raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from exc
+    anchor_strokes(db, project, doc)
     asset = db.get(MediaAsset, project.source_asset_id if body.source else project.proxy_asset_id)
     try:
         frame = get_frame(asset.storage_key, MediaInfo.from_dict(asset.media_info), float(a.frame_times[body.frame]),
@@ -127,6 +128,7 @@ def start_render(project_id: str, body: RenderRequest, user: User = Depends(get_
     if not project.analysis_key:
         raise HTTPException(409, "analysis not available yet")
     doc = EditDocument.model_validate(body.document if body.document is not None else (project.edit_document or {}))
+    anchor_strokes(db, project, doc)
     ExportOptions(**body.options)
     job = create_job(db, "render", project_id=project.id, user_id=user.id,
                      params={"preview": body.preview, "range": body.range, "options": body.options,

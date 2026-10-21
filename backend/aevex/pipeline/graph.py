@@ -160,9 +160,23 @@ def process_face(frame: np.ndarray, face: FaceFrame, doc: EditDocument, seg: Seg
             p = ctx.params(node.module) or {}
             if not node.active(p):
                 continue
+            gate = _gate(ctx, node.module) if stage == "appearance" else None
+            before = ctx.work.copy() if gate is not None else None
             node.apply(ctx, p)
+            if gate is not None:
+                ctx.work = before + (ctx.work - before) * gate[..., None]
             ctx.applied.append(node.id)
     return ctx.result(), ctx
+
+
+def _gate(ctx: FaceContext, module: str) -> np.ndarray | None:
+    """Combined manual-mask weight for a module's appearance effect (None = unrestricted)."""
+    gate = None
+    for hook in GATE_HOOKS:
+        g = hook(ctx, module)
+        if g is not None:
+            gate = g if gate is None else gate * g
+    return gate
 
 
 def _build_protect(ctx: FaceContext) -> None:
@@ -172,6 +186,7 @@ def _build_protect(ctx: FaceContext) -> None:
 
 
 PROTECT_HOOKS: list[Callable[[FaceContext], None]] = []
+GATE_HOOKS: list[Callable[[FaceContext, str], np.ndarray | None]] = []
 
 
 def load_modules() -> None:

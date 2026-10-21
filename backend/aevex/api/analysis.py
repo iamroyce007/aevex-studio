@@ -27,6 +27,16 @@ def project_analysis(db: Session, project: Project) -> Analysis:
     return load_analysis(project.analysis_key)
 
 
+def anchor_strokes(db: Session, project: Project, doc) -> None:
+    """Anchor new brush strokes to the tracked face of the frame they were painted on."""
+    if not project.analysis_key or not any(s.anchors == [] for st in doc.modules.values() for s in st.masks):
+        return
+    from aevex.ml.feature_tracking.masks import anchor_document
+
+    video = MediaInfo.from_dict(db.get(MediaAsset, project.source_asset_id).media_info).video
+    anchor_document(doc, load_analysis(project.analysis_key), video.display_width, video.display_height)
+
+
 @router.post("/projects/{project_id}/analyze", response_model=JobOut, status_code=202)
 def reanalyze(project_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     project = require_project(db, project_id, user, "editor")

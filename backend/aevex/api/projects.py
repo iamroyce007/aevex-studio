@@ -123,6 +123,9 @@ def patch_project(project_id: str, body: ProjectPatch, user: User = Depends(get_
             doc = EditDocument.model_validate(body.edit_document)
         except ValidationError as exc:
             raise HTTPException(422, exc.errors(include_url=False, include_context=False)) from exc
+        from aevex.api.analysis import anchor_strokes
+
+        anchor_strokes(db, project, doc)
         project.edit_document = doc.model_dump(mode="json")
         project.document_version += 1
     db.commit()

@@ -180,3 +180,119 @@ def test_neck_retouch_stays_below_the_jaw(face):
     assert ch.sum() > 200 and outside_share(ch, in_roi(ctx, ctx.mask("neck"))) < 0.01
     _, out0, _ = run(face, {"neck": {"params": {"wrinkle_reduction": 90, "rejuvenation": 0}}})
     assert changed(img, out0).sum() == 0  # rejuvenation is the master intensity
+
+
+class _OneFaceAnalysis:
+    """Minimal analysis stand-in: one track whose landmarks are given per frame (pixels)."""
+
+    def __init__(self, frames: list[np.ndarray]):
+        self.frames = frames
+        self.frame_count = len(frames)
+
+    def observation(self, frame, track):
+        return frame if track == 0 else None
+
+    def landmarks_px(self, i, w, h):
+        return self.frames[i]
+
+
+def _cheek_stroke(ctx, img, mode, side="R"):
+    c = ctx.face.landmarks[205 if side == "R" else 425, :2]
+    h, w = img.shape[:2]
+    return {"id": f"s-{mode}", "frame": 0, "mode": mode, "radius": 0.12, "feather": 0.3,
+            "points": [((c[0] - 8) / w, c[1] / h), ((c[0] + 8) / w, c[1] / h)]}
+
+
+def _doc_with_masks(face, params, masks):
+    from aevex.ml.feature_tracking.masks import anchor_document
+
+    img, ff, _ = face
+    doc = EditDocument.model_validate({"modules": {"skin": {"params": params, "masks": masks}}})
+    anchor_document(doc, _OneFaceAnalysis([ff.landmarks]), img.shape[1], img.shape[0])
+    return doc
+
+
+def test_manual_masks_add_subtract_protect(face):
+    load_modules()
+    img, ff, seg = face
+    params = {"smoothing": 90, "highlight_preservation": 0}
+    ff0 = FaceFrame(0, 0, ff.landmarks, ff.blendshapes)
+    _, _, ctx = run(face, {"skin": {"params": params}})
+    r_cheek = in_roi(ctx, ctx.mask("cheeks")) * (np.arange(img.shape[1])[None, :] < ff.landmarks[1, 0])
+    l_cheek = in_roi(ctx, ctx.mask("cheeks")) * (np.arange(img.shape[1])[None, :] > ff.landmarks[1, 0])
+    sel_r, sel_l = r_cheek > 0.8, l_cheek > 0.8
+
+    for mode in ("subtract", "add", "protect"):
+        doc = _doc_with_masks(face, params, [_cheek_stroke(ctx, img, mode)])
+        assert all(a.get("track") == 0 for a in doc.modules["skin"].masks[0].anchors)
+        out, _ = process_face(img, ff0, doc, seg)
+        ch = changed(img, out, thr=1)
+        right, left = (ch & sel_r).mean() / sel_r.mean(), (ch & sel_l).mean() / sel_l.mean()
+        if mode == "add":
+            assert right > 0.1 and left < 0.02  # only the painted patch of the cheek is retouched
+        else:
+            assert right < 0.6 * left and left > 0.3  # painted cheek shielded, the other one retouched
+
+
+def test_manual_mask_follows_the_face():
+    """A stroke anchored on one frame is rebuilt from another frame's landmarks: it moves with the face."""
+    from aevex.ml.feature_tracking.masks import anchor_document, stroke_mask
+    from aevex.pipeline.graph import FaceContext
+
+    p = TESTDATA / "mixkit-33539.mp4"
+    tr = FaceTracker()
+    lms = {}
+    for fr in FrameDecoder(p, probe(p)):
+        obs = tr.process(fr.index, fr.image)
+        if fr.index in (100, 175) and obs:
+            lms[fr.index] = (fr.image, obs[0].landmarks)
+        if fr.index == 175:
+            break
+    (img_a, lm_a), (img_b, lm_b) = lms[100], lms[175]
+    h, w = img_a.shape[:2]
+    mole = lm_a[50, :2]  # a cheek point on frame A
+    doc = EditDocument.model_validate({"modules": {"skin": {"params": {}, "masks": [
+        {"id": "m", "frame": 0, "mode": "protect", "radius": 0.05, "points": [(mole[0] / w, mole[1] / h)]}]}}})
+    anchor_document(doc, _OneFaceAnalysis([lm_a]), w, h)
+    ctx = FaceContext(img_b, FaceFrame(175, 0, lm_b, None), doc)
+    m = stroke_mask(ctx, doc.modules["skin"].masks[0])
+    ys, xs = np.nonzero(m > 0.5)
+    centre = np.array([xs.mean() + ctx.roi[0], ys.mean() + ctx.roi[1]])
+    assert np.linalg.norm(centre - lm_b[50, :2]) < 0.03 * ctx.iod  # re-located on the same skin point
+
+
+def test_temporal_stabilisation_reduces_edit_flicker():
+    """Motion-compensated flicker of the correction layer is lower with stabilisation than without."""
+    import io
+
+    from aevex.pipeline.analysis_store import Analysis, AnalysisBuilder
+    from aevex.pipeline.render import FrameEditor
+    from aevex.ml.temporal.metrics import correction_flicker
+
+    p = TESTDATA / "mixkit-33539.mp4"
+    dec = FrameDecoder(p, probe(p), depth=8)
+    tr, b, frames = FaceTracker(), AnalysisBuilder(dec.width, dec.height), []
+    for fr in dec:
+        b.add_frame(fr.time, fr.pts, 0.0)
+        for o in tr.process(fr.index, fr.image):
+            b.add_obs(fr.index, o.track_id, o.landmarks, o.presence, o.blendshapes, np.zeros(3), np.zeros(3), 0.0, 1.0)
+        frames.append((fr.time, fr.image))
+        if fr.index == 15:
+            break
+    with np.load(io.BytesIO(b.to_bytes())) as z:
+        a = Analysis({k: z[k] for k in z.files})
+
+    def flicker(stabilise, strength):
+        doc = EditDocument.model_validate({"modules": {
+            "skin": {"params": {"smoothing": 70}}, "age": {"params": {"forehead": 80}},
+            "temporal": {"params": {"strength": strength, "landmark_smoothing": 50}}}})
+        ed = FrameEditor(a, doc, dec.width, dec.height)
+        outs, rois = [], []
+        for t, img in frames:
+            out, ctxs = ed.edit(img, t, stabilise=stabilise)
+            outs.append(out)
+            rois.append(ctxs[0].roi)
+        return correction_flicker([f for _, f in frames], outs, rois)
+
+    raw, stable = flicker(False, 0), flicker(True, 90)
+    assert stable < 0.85 * raw, (raw, stable)

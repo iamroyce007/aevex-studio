@@ -14,7 +14,7 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 2 | Platform core: API, jobs, auth, audit | `tests/test_api_platform.py` + Celery/Redis run | ✅ |
 | 3 | Face analysis | `tests/test_face_analysis.py`, `tests/test_regions.py` | ✅ |
 | 4 | Characters, consent, references, datasets | `tests/test_references.py` | ✅ |
-| 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests | 🔄 |
+| 5 | Deterministic face edits + keyframes + temporal | Per-module mask-locality + flicker tests (`tests/test_edits.py`) | ✅ |
 | 6 | Facial firmness & geometry | Lip/eye landmark preservation tests | ⏳ |
 | 7 | Reference-guided de-aging (Mode A) | Metric report on test footage | ⏳ |
 | 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence regression test | ⏳ |
@@ -67,6 +67,14 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 6. Eyelashes: darkness, definition, density/length/curl strands.
 7. Skin, wrinkles, eyes, hair and neck from the core spec.
 8. Temporal stabilisation: flow-gated correction layer, landmark filtering.
+
+Status notes (honest labels, mirrored in the features ledger):
+- Experimental: eyebrow density strands, eyelash strands, overall age appearance (heuristic, not a
+  learned age model), adding grey hair (smooth ashy blend; strand-level greying needs a generative model).
+- Unavailable: hair density, hairline, hairstyle replacement, generative refinement (no validated,
+  licensed generative model is integrated).
+- Flicker is measured as motion-compensated change of the correction layer
+  (`aevex/ml/temporal/metrics.py`); stabilisation must lower it (regression test).
 
 **6. Firmness and geometry.**
 - Texture side: folds, jowl shadows, volume by light.
