@@ -177,6 +177,20 @@ Legend:
   - poor tracking suspends it.
 - [x] **Editor.** Shape section, plus Subtle, Moderate and Defined presets that touch only this
   module.
+- [x] **Region-wise facial fat** (requested 2026-10-22). The module is now "Face Fat & Contouring".
+  - **Lower-face controls:**
+    - jowl fat and chin fat (bipolar);
+    - double chin reduction: compresses the tissue under the chin into the jaw edge, flattens the
+      fold's crease and highlight, and shades a defined jaw onto the neck;
+    - neck fat reduction;
+    - overall face fat reduction, which slims every region together.
+  - **"Defined jaw" preset** (double chin → defined jawline).
+  - **Behaviour:** open-mouth damping. The under-chin band tapers at its ends so it does not shear the
+    neck, and 100 stays within the fold guard on near-frontal faces.
+  - **Tests:** `test_cheek_contour.py` (10).
+  - **Side fix, jewellery detection:** it marked collar and beard edges as jewellery, which ghosted
+    them during warps. A chain must now be a thin off-skin line enclosed by skin-coloured pixels, and
+    lone specks are ignored.
 - [ ] **Cheek-zone mask overlay** in the viewport.
 - [ ] **Reference matching.** Move the cheek-level contour toward the age profile's, with a strength
   control, damped for turned heads. Thinner is never assumed to be younger.

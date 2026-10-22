@@ -419,7 +419,22 @@ class FaceRegions:
                 glint = L - cv2.GaussianBlur(L, (0, 0), max(0.04 * self.iod, 0.8))
                 metal = np.maximum(np.clip((chroma - 10) / 10, 0, 1), np.clip((glint - 10) / 12, 0, 1)) * np.clip((contrast - 2) / 4, 0, 1)
                 zone = self.dilate(self.neck, 0.1) * (1 - self.dilate(self.facial_hair, 0.02)) * (1 - self.face_skin)  # chains reach past the neck edge
-                out = np.maximum(out, metal * zone)
+                # A chain is thin: off-skin colour with skin-coloured pixels close by on both sides, so closing the
+                # skin-coloured area over small gaps covers it. A collar or a beard is a large region of another
+                # colour; closing never fills it, so its edge does not count.
+                lr = float(np.median(L[core]))
+                skin_like = ((chroma < 12) & (np.abs(L - lr) < 30)).astype(np.float32)
+                thin = (1 - self.dilate(1 - self.dilate(skin_like, 0.04), 0.04)) * (1 - skin_like)
+                zone = zone * np.clip(self.dilate(thin, 0.004), 0, 1)
+                if self.seg is not None:
+                    zone = zone * (1 - self.dilate((self.seg_channel("hair") > 0.5).astype(np.float32), 0.02))
+                cand = metal * zone
+                # jewellery is never a lone speck: drop detections smaller than a short stretch of fine chain
+                n, lab_, stats, _ = cv2.connectedComponentsWithStats((cand > 0.5).astype(np.uint8), connectivity=8)
+                min_area = max(4.0, (0.02 * self.iod) ** 2)  # self.iod is already at the working scale
+                small = np.isin(lab_, [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] < min_area])
+                cand[small] = 0
+                out = np.maximum(out, cand)
         return np.clip(self.soften(self.dilate(out, 0.008), 0.004) * 1.4, 0, 1)
 
     @cached_property

@@ -24,6 +24,7 @@ const MODULE_PRESETS: Record<string, [string, Record<string, number>][]> = {
     ["Subtle", { cheek_fat: -30, buccal: -20, puffiness: -25, naturalness: 70 }],
     ["Moderate", { cheek_fat: -55, buccal: -40, lower_cheek: -30, puffiness: -40, cheekbone_definition: 25, naturalness: 60 }],
     ["Defined", { cheek_fat: -70, buccal: -60, lower_cheek: -45, puffiness: -50, cheekbone_definition: 55, jawline_definition: 50, naturalness: 50 }],
+    ["Defined jaw", { face_slim: 60, double_chin: 100, jowl_fat: -75, chin_fat: -35, neck_fat: 50, jawline_definition: 70, naturalness: 35 }],
   ],
 };
 const PRESET_TEXT: Record<string, string> = {
@@ -152,7 +153,7 @@ function ModuleSection({ m, features, filter, forceOpen }: { m: Module; features
         <div className="px-3 pb-3">
           {m.description && <p className="text-[11px] text-mute mb-1.5">{m.description}</p>}
           {MODULE_PRESETS[m.id] && (
-            <div className="flex gap-1.5 mb-2">
+            <div className="grid grid-cols-2 gap-1.5 mb-2">
               {MODULE_PRESETS[m.id].map(([label, params]) => (
                 <button key={label} onClick={() => { reset(m.id); Object.entries(params).forEach(([k, v]) => setParam(m.id, k, v)); }}
                         className="flex-1 rounded bg-panel-2 hover:bg-line text-[11px] py-1">{label}</button>

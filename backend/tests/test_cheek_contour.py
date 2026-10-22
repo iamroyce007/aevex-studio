@@ -88,3 +88,58 @@ def test_definition_shades_skin_only(close):
     skin = np.zeros(img.shape[:2], np.float32)
     skin[y0:y1, x0:x1] = ctx.mask("face_skin")
     assert (changed & (skin < 0.05)).sum() < 0.05 * changed.sum() + 50  # shading stays on skin
+
+
+def _toward_jaw(ctx, offset):
+    """Mean displacement toward the jaw line of points ``offset`` eye distances below it (under the chin)."""
+    from aevex.ml.cheek_contour.node import SUBMENTAL_IDX, jaw_normals
+
+    pts, nrm = jaw_normals(ctx)
+    i = SUBMENTAL_IDX
+    q = pts[i] + nrm[i] * offset * ctx.iod
+    d = ctx.extras["geometry_disp"][np.round(q[:, 1]).astype(int), np.round(q[:, 0]).astype(int)]
+    return float((d * -nrm[i]).sum(1).mean())
+
+
+def test_double_chin_compresses_the_tissue_under_the_chin_into_the_jaw(close):
+    _, ctx = run(close, {"double_chin": 100, "naturalness": 0})
+    iod = ctx.iod
+    near, deep = _toward_jaw(ctx, 0.0), _toward_jaw(ctx, 0.36)
+    assert deep > 0.04 * iod and deep > near + 0.02 * iod  # deeper tissue travels further: the fold is compressed
+    # eyes and lips stay
+    assert np.linalg.norm(disp(ctx, M.R_EYE + M.L_EYE), axis=1).max() < 0.01 * iod
+    assert np.linalg.norm(disp(ctx, M.LIPS_INNER), axis=1).max() < 0.02 * iod
+
+
+def test_jowls_chin_and_neck_slim_inward_and_overall_feeds_every_region(close):
+    from aevex.ml.cheek_contour.node import JAW_LINE, JOWL_IDX, jaw_normals, lower_amounts
+
+    _, ctx = run(close, {"jowl_fat": -100, "chin_fat": -100, "naturalness": 0})
+    pts, nrm = jaw_normals(ctx)
+    for side in "RL":
+        i = JOWL_IDX[side]
+        inward = float((disp(ctx, [JAW_LINE[k] for k in i]) * -nrm[i]).sum(1).mean())
+        assert inward > 0.03 * ctx.iod, side
+    amounts = lower_amounts({"R": {"face_slim": 100}, "L": {"face_slim": 100}}, 0.0)
+    assert all(v > 0 for v in amounts.values())  # one slider slims cheeks, jowls, chin, double chin and neck
+    fuller = lower_amounts({"R": {"jowl_fat": 60}, "L": {"jowl_fat": 60}}, 0.0)
+    assert fuller["jowl_R"] < 0  # positive adds fullness
+
+
+def test_double_chin_eases_off_when_the_mouth_opens(close):
+    from aevex.pipeline.graph import FaceFrame
+    from aevex.ml.face.landmarker import _DEFAULT_NAMES
+
+    img, ff, seg = close
+    b = np.array(ff.blendshapes, np.float32).copy()
+    b[_DEFAULT_NAMES.index("jawOpen")] = 1.0
+    opened = (img, FaceFrame(ff.frame_index, ff.track, ff.landmarks, b, ff.pose, ff.presence), seg)
+    _, shut = run(close, {"double_chin": 50, "naturalness": 0})  # below the fold guard, so only the damping differs
+    _, wide = run(opened, {"double_chin": 50, "naturalness": 0})
+    assert _toward_jaw(wide, 0.36) < 0.6 * _toward_jaw(shut, 0.36)
+
+
+def test_double_chin_shades_a_jaw_edge_on_the_neck(close):
+    img = close[0]
+    out, _ = run(close, {"double_chin": 100, "naturalness": 0}, stages=("appearance",))
+    assert (np.abs(out.astype(int) - img.astype(int)).max(2) > 2).sum() > 150

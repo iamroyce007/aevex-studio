@@ -227,7 +227,7 @@ MODULES: list[Module] = [
         S("temporal_stabilization", "Temporal stabilization", "temporal.stabilizer", "Advanced", default=70),
     ], "Shape (warp) and volume (light/shadow) edits on the tracked 3D-aware mesh. Eyes, lips and nose are pinned.",
        sided=True),
-    Module("cheek_contour", "Cheek Contouring", "geometry", [
+    Module("cheek_contour", "Face Fat & Contouring", "geometry", [
         B("cheek_fat", "Overall cheek fat", "geometry.cheek_contour", "Fullness", help="Negative reduces fullness; the cheekbones stay."),
         B("buccal", "Buccal fullness", "geometry.cheek_contour", "Fullness", help="Between the cheekbone and the jaw."),
         B("midface", "Midface fullness", "geometry.cheek_contour", "Fullness"),
@@ -235,9 +235,16 @@ MODULES: list[Module] = [
         B("puffiness", "Facial puffiness", "geometry.cheek_contour", "Fullness"),
         S("cheekbone_definition", "Cheekbone definition", "geometry.cheek_contour", "Definition"),
         S("jawline_definition", "Jawline definition", "geometry.cheek_contour", "Definition"),
+        S("face_slim", "Overall face fat reduction", "geometry.cheek_contour", "Lower face",
+          help="Reduces every region below together: cheeks, jowls, chin, double chin and neck."),
+        B("jowl_fat", "Jowl fat", "geometry.cheek_contour", "Lower face", help="Negative slims the jowls over the jaw line."),
+        B("chin_fat", "Chin fat", "geometry.cheek_contour", "Lower face", help="Negative slims the soft chin pad; the chin bone stays."),
+        S("double_chin", "Double chin reduction", "geometry.cheek_contour", "Lower face",
+          help="Compresses the tissue under the chin into the jaw edge, smooths the fold and shades a defined jaw."),
+        S("neck_fat", "Neck fat reduction", "geometry.cheek_contour", "Lower face", help="Narrows the upper neck below the jaw angles."),
         S("naturalness", "Naturalness", "geometry.cheek_contour", "Advanced", default=60,
           help="Higher values soften strong settings and cap how far any point moves."),
-    ], "Cheek fat and puffiness, buccal/midface/lower-cheek fullness, cheekbone and jawline definition. "
+    ], "Region-wise facial fat: cheeks, jowls, chin, double chin and neck, with cheekbone and jawline definition. "
        "An appearance approximation from landmarks, not a fat measurement.", sided=True),
     Module("eye_reconstruction", "Eye Reconstruction", "geometry", [
         Control("age_profile", "Eye reference (age profile)", "profile", default="", feature="geometry.eye_reconstruction",
