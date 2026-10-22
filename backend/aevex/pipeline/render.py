@@ -66,6 +66,10 @@ class FrameEditor:
         from aevex.pipeline.profiles import load_profiles
 
         self.extras["reference_profiles"] = load_profiles(doc, self.extras["notes"], project_id)
+        from aevex.pipeline.eyes import load_eye_shapes, video_eye_fits
+
+        self.extras["eye_shapes"] = load_eye_shapes(doc, self.extras["notes"])
+        self.extras["eye_video"] = video_eye_fits(project_id, analysis)
         ref = doc.modules.get("reference")
         if ref is not None and ref.enabled and self.extras["reference_profiles"]:
             ref_p = module_params(doc, "reference", 0) or {}

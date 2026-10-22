@@ -83,6 +83,10 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
 
     extras = {"features": features_for_project(project.id), "time": float(a.frame_times[body.frame]), "notes": notes}
     extras["reference_profiles"] = load_profiles(doc, notes, project.id)
+    from aevex.pipeline.eyes import load_eye_shapes, video_eye_fits
+
+    extras["eye_shapes"] = load_eye_shapes(doc, notes)
+    extras["eye_video"] = video_eye_fits(project.id, a)
     if body.view not in ("before",):
         need_seg = needs_segmentation(doc) or body.view == "masks"
         for track in doc.targets.track_ids:

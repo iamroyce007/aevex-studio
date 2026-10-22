@@ -19,6 +19,8 @@ class Control:
     points: np.ndarray  # (N, 2) ROI pixels
     disp: np.ndarray  # (N, 2) ROI pixels
     sigma: float  # influence radius (pixels)
+    pins: np.ndarray | None = None  # carried controls only: points this group must not move
+    pin_sigma: float = 0.0
 
 
 @dataclass
@@ -32,6 +34,10 @@ class GeometryPlan:
     controls: list[Control] = field(default_factory=list)
     pins: list[Pin] = field(default_factory=list)
     max_disp: float = 0.0  # absolute cap in pixels (0 = no cap)
+    # Carried groups move a pinned feature on purpose (an eye moved as a unit, an eyelid reshaped): each is solved
+    # on its own, ignores the shared pins and honours only its own, then adds to the pinned field. Every other
+    # control still cannot drag the eyes or lips.
+    carried: list[Control] = field(default_factory=list)
 
     def add(self, points, disp, sigma) -> None:
         pts = np.asarray(points, np.float32).reshape(-1, 2)
@@ -44,9 +50,18 @@ class GeometryPlan:
     def pin(self, points, sigma) -> None:
         self.pins.append(Pin(np.asarray(points, np.float32).reshape(-1, 2), float(sigma)))
 
+    def carry(self, points, disp, sigma, pins=None, pin_sigma: float = 0.0) -> None:
+        pts = np.asarray(points, np.float32).reshape(-1, 2)
+        d = np.asarray(disp, np.float32).reshape(-1, 2)
+        if d.shape[0] == 1 and pts.shape[0] > 1:
+            d = np.repeat(d, pts.shape[0], axis=0)
+        if np.abs(d).max(initial=0) > 1e-3:
+            pp = None if pins is None else np.asarray(pins, np.float32).reshape(-1, 2)
+            self.carried.append(Control(pts, d, float(sigma), pp, float(pin_sigma)))
+
     @property
     def empty(self) -> bool:
-        return not self.controls
+        return not self.controls and not self.carried
 
 
 def solve(plan: GeometryPlan, shape: tuple[int, int], step: int = 4) -> np.ndarray | None:
@@ -76,6 +91,22 @@ def solve(plan: GeometryPlan, shape: tuple[int, int], step: int = 4) -> np.ndarr
         for p in pin.points:
             near = np.maximum(near, np.exp(-((gx - p[0]) ** 2 + (gy - p[1]) ** 2) / (2 * sigma * sigma)))
         field_ *= (1 - near)[..., None]
+    for c in plan.carried:
+        num = np.zeros(gx.shape + (2,), np.float32)
+        den = np.ones(gx.shape, np.float32)
+        for p, d in zip(c.points, c.disp):
+            wgt = np.exp(-((gx - p[0]) ** 2 + (gy - p[1]) ** 2) / (2 * c.sigma * c.sigma))
+            num += wgt[..., None] * d
+            den += wgt
+        # a group of points moved together: normalise by the summed weight near them so the group moves by its full
+        # displacement instead of being shared with the rest term
+        part = num / np.maximum(den - 1, 1.0)[..., None]  # Gaussian falloff outside the group
+        if c.pins is not None and len(c.pins):
+            near = np.zeros(gx.shape, np.float32)
+            for p in c.pins:
+                near = np.maximum(near, np.exp(-((gx - p[0]) ** 2 + (gy - p[1]) ** 2) / (2 * c.pin_sigma ** 2)))
+            part *= (1 - near)[..., None]
+        field_ += part
     out = cv2.resize(field_, (w, h), interpolation=cv2.INTER_CUBIC)
     if plan.max_disp > 0:  # clamp at full resolution so cubic overshoot cannot exceed the cap
         mag = np.linalg.norm(out, axis=2, keepdims=True)

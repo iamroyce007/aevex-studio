@@ -28,7 +28,7 @@ Legend:
 | 9 | Body reconstruction, belly fat and body structure editor | E | ⏳ |
 | 17 | Follicle-level hair and strand-aware grooming | G | ⏳ |
 | 18 | Multi-angle detection, side profiles, pose-consistent editing | H | 🔄 3D-aware geometry to ~45° exists; audit and profile work open |
-| 19 | Multi-reference eye reconstruction and periocular modelling | I | 🔄 Phases 1–3 done (analysis, multi-view fit, evidence UI) |
+| 19 | Multi-reference eye reconstruction and periocular modelling | I | 🔄 Phases 1–4 done, 5/6/8/9 partly; 7 and 10 open |
 | 13 | Complete project audit and benchmarks | F | ⏳ runs last |
 
 ## Working rules
@@ -421,35 +421,89 @@ not acceptable, and nothing is claimed to be medically accurate.
   - coverage asks for the missing angles;
   - a turning stock clip is consistent across halves and gains depth confidence;
   - the full API path: build, read, exclude, rebuild, delete.
-- [ ] **Phase 4. Eye Reconstruction Studio and rendering.**
-  - **Module `eye_reconstruction` (sided).** Geometry controls: prominence, depth, spacing,
-    inclination, eyelid opening, upper- and lower-lid fullness, brow ridge, orbital contour.
-    Appearance controls: texture, crease and iris preservation, reference influence, naturalness.
-  - **Video fit.** The same fitter runs on the target track (from the stored analysis), giving the
-    video's own eye shape.
-  - **Edit.** Reference minus video deltas, scaled by confidence × reference influence, projected each
-    frame through the head pose into the geometry plan (no 2D bulge).
-  - **Lids.** Deltas follow the current openness, so blinks and squints still close fully.
-  - **Iris:** never resized by geometry.
-- [ ] **Phase 5. Historical age profiles.**
-  - Compare eye reports between profiles.
-  - Separate soft-tissue change (lid fullness, bags, tear trough) from stable anatomy (spacing,
-    inclination).
-  - Drive the de-aging controls (under-eye bags, tear trough, crow's feet, lid sagging, periocular
-    volume) from the target profile. Spacing and eyeball size are never changed by de-aging.
-- [~] **Phase 6. Texture and microdetail.** Under-eye texture cover and pore re-injection exist.
-  Needs crease and iris preservation checks and highlight stability.
+- [x] **Phase 4. Eye Reconstruction Studio and rendering** (`ml/eye_reconstruction/node.py`). A sided
+  module in the Features tab.
+  - **Geometry controls:** prominence, depth (deep-set), spacing, inclination, eyelid opening, upper-
+    and lower-lid fullness, brow ridge, orbital contour, naturalness.
+  - **3D, not a 2D bulge:** every control is a displacement along the face's own axes, projected
+    through each frame's head pose. Prominence is nearly invisible from the front and shows as the
+    head turns (`test_prominence_is_3d`).
+  - **The eye moves as a unit:** lids and iris move together for spacing, tilt and prominence, and the
+    iris is never resized. This uses new *carried* groups in the deformation solver
+    (`geometry_deformation/field.py`), which ignore the shared eye pins and honour only their own.
+    Every other module still cannot drag the eyes.
+  - **Lids and blinks:** lid reshaping is scaled by the current openness, so blinks and squints still
+    close fully; the iris centre is held while a lid moves. Opening is capped, because what was under
+    the lid was never filmed.
+  - **Soft tissue and light:** the sulcus, lower lid, brow ridge and orbital rim move as soft tissue.
+    Fullness, depth and the brow also shade the light, with fine detail re-injected.
+  - **Reference guidance:**
+    - Choose an age profile and a reference influence. The profile's fitted shape is compared with
+      this person's own eye shape, fitted from the video by the same multi-view fitter
+      (`VideoEyeFits`, cached per project).
+    - The difference is weighted by both fits' per-vertex confidence.
+    - Only age-related soft tissue and prominence follow the reference. Spacing and tilt never do
+      (`test_reference_never_changes_spacing`).
+  - **Visibility:** an eye turned away fades out, so it is never drawn through the nose, and poor
+    tracking pauses the module.
+  - **Editor:**
+    - age-profile pickers (also used by Reference De-Aging) instead of raw ID boxes;
+    - a summary of what the chosen profile's eye model supports, plus its coverage requests.
+  - **Tests:** `test_eye_reconstruction.py` (13):
+    - zero is the identity;
+    - spacing moves the whole eye and keeps the iris, and the other eye stays;
+    - inclination;
+    - prominence is 3D;
+    - eyelid opening follows blinks;
+    - mouth, nose and background stay;
+    - a turned-away eye fades;
+    - the reference moves soft tissue and never spacing;
+    - stable across a clip, with the video eye fit made;
+    - fullness and depth also change the light.
+  - Before/after sheets checked by eye: no tearing at the lid margins, lashes intact, iris unstretched.
+- [~] **Phase 5. Historical age profiles.**
+  - **Done:** `GET /characters/{id}/eyes/comparison` and an "Eyes across age profiles" table on the
+    Age profiles tab.
+    - Changes are called out only beyond 2× the combined uncertainty, and only between estimated
+      values.
+    - Stable anatomy (spacing, width, tilt, iris) is kept apart: a difference there is reported as a
+      lens, coverage or identity problem, never as ageing.
+    - Reference guidance follows age-related soft tissue only (Phase 4).
+    - Test: `test_profile_comparison_separates_age_change_from_stable_anatomy`.
+    - Crow's feet and skin elasticity come from the profile's UV appearance through Reference
+      De-Aging.
+  - **Open:** suggested Under Eyes values (bags, tear trough) from the profile difference.
+- [~] **Phase 6. Texture and microdetail.**
+  - **Done:** eye-region shading re-injects fine detail; under-eye texture cover and pore re-injection
+    already existed.
+  - **Open:** crease and iris-detail preservation checks; highlight stability.
 - [ ] **Phase 7. Eyebrows and eyelashes as strands** (with G Phase 5).
-- [ ] **Phase 8. Pose-consistent eye rendering in profile.** Visibility- and self-occlusion-aware,
-  with confidence fallback (with H).
-- [ ] **Phase 9. Temporal stability.**
-  - Persistent eye geometry; eyelid tracking that keeps saccades and blinks prompt.
-  - Checks for eye-shape flicker, prominence pulsing, iris-size change and double lid edges.
+- [~] **Phase 8. Pose-consistent eye rendering in profile.**
+  - **Done:** pose-projected 3D edits; visibility fade for an eye turned away.
+  - **Open:** self-occlusion by the nose for partly hidden eyes; profile tests on real footage (with
+    H).
+- [~] **Phase 9. Temporal stability.**
+  - **Done:**
+    - the eye shapes are fixed per video and profile, so nothing is refitted per frame;
+    - pose smoothing;
+    - blink gating;
+    - `test_eye_edit_is_stable_across_a_short_clip` (edit size varies < 10 %).
+  - **Also done:** the render quality check measures eye-shape jerk, iris-size spread and blink
+    timing (correlation of the eyelid-opening series) against the original. Test:
+    `test_evaluation_catches_iris_pulsing_and_delayed_blinks`, where a pulsing iris and a blink 3
+    frames late both fail.
+  - **Open:** saccade latency; a double-lid-edge detector.
 - [ ] **Phase 10. Benchmark with real multi-angle footage.** Needs authorised turning footage; the
   stock clips cover −4° to 54° on one person only.
 
-**Spec 19 acceptance (§20).** Items 1, 3 and 10 are met: multiple references are used, prominence comes
-from multi-view evidence, and uncertainty is exposed. The other items need Phases 4–10.
+**Spec 19 acceptance (§20).**
+- **Met:** 1 (multiple references), 3 (multi-view prominence), 4 (lid and eyeball relationship kept:
+  the unit moves together, the iris is unscaled), 5 (blinks and gaze from the target), 8 (no
+  beautification: edits are user-set or follow the person's own references), 9 (no frame-to-frame
+  change), 10 (uncertainty exposed) and 11 (integrated with the geometry engine, profiles and the
+  editor).
+- **Partly met:** 2, 6, 7 and 12. These need real multi-angle footage (Phase 10) and strand
+  brows/lashes (Phase 7).
 
 ## F. Complete audit and benchmarks (spec 13)
 
@@ -484,7 +538,7 @@ from multi-view evidence, and uncertainty is exposed. The other items need Phase
 | A1 stability / neck / ornaments (rest) | S | — |
 | A2 skin realism | M | A1 masks |
 | B cheek contouring (rest) | S | — |
-| I eyes, Phases 4–10 | L | H for profiles, G for lashes and brows |
+| I eyes, remaining phases | M | H for profiles, G for lashes and brows, footage for Phase 10 |
 | C selective rendering | L | — |
 | H multi-angle | L | — |
 | D 3D + reference-guided reconstruction | XL | I's fitter, H |

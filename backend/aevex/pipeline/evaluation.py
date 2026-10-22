@@ -3,6 +3,8 @@
 Visual (sampled frames of the edited people, plus a contiguous window for temporal measures):
   flicker              motion-compensated change of the correction layer between frames (lower is better)
   landmark_jitter      re-tracked landmarks' frame-to-frame acceleration, edited ÷ original (≈1: no added shake)
+  eye_shape_jitter     eye-width jerk, edited ÷ original; iris_size_jitter: iris-ratio spread, edited ÷ original;
+  blink_correlation    eyelid-opening series, edited vs original (see eye_metrics)
   identity             SFace cosine similarity, original vs edited face (same person ≥ ~0.36; edits keep ≥ 0.6)
   sharpness            Laplacian variance on the face, edited ÷ original (≥ ~0.7: not smeared)
   seam                 gradient of the correction layer on the edit's boundary ÷ its mean inside (low: no hard edges)
@@ -39,6 +41,9 @@ CHECKS = {  # metric: (good if, threshold, plain-language label)
     "flicker": ("<=", 1.5, "Steady over time"),
     "landmark_jitter": ("<=", 1.3, "No added shake"),
     "expression": ("<=", 0.08, "Expressions kept"),
+    "eye_shape_jitter": ("<=", 1.3, "Eye shape steady"),
+    "iris_size_jitter": ("<=", 1.3, "Iris size steady"),
+    "blink_correlation": (">=", 0.9, "Blinks kept"),
     "av_offset_ms": ("abs<=", 20.0, "Sound in sync"),
     "intelligibility": (">=", 0.8, "Speech stays clear"),
 }
@@ -79,6 +84,42 @@ def landmark_jitter(seq: list[np.ndarray]) -> float:
     a = np.stack(seq)[:, :468, :2]
     iod = np.linalg.norm(a[:, 33] - a[:, 263], axis=1).mean() + 1e-6
     return float(np.linalg.norm(a[2:] - 2 * a[1:-1] + a[:-2], axis=2).mean() / iod)
+
+
+def _eye_series(seq: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per frame: eye-shape ratios (width, opening per eye, ÷ eye distance), and iris diameter ÷ eye width."""
+    a = np.stack(seq)
+    iod = np.linalg.norm(a[:, 33, :2] - a[:, 263, :2], axis=1) + 1e-6
+    shape, opening, iris = [], [], []
+    for outer, inner, top, bottom, ring, c in ((33, 133, 159, 145, [469, 470, 471, 472], 468),
+                                               (263, 362, 386, 374, [474, 475, 476, 477], 473)):
+        width = np.linalg.norm(a[:, outer, :2] - a[:, inner, :2], axis=1)
+        op = np.linalg.norm(a[:, top, :2] - a[:, bottom, :2], axis=1)
+        shape.append(width / iod)
+        opening.append(op / iod)
+        if a.shape[1] >= 478:
+            iris.append(2 * np.linalg.norm(a[:, ring, :2] - a[:, c, None, :2], axis=2).mean(1) / (width + 1e-6))
+    return np.stack(shape, 1), np.stack(opening, 1), (np.stack(iris, 1) if iris else np.zeros((len(a), 0)))
+
+
+def eye_metrics(lm_o: list[np.ndarray], lm_e: list[np.ndarray]) -> dict:
+    """Eye stability of the edit, from re-tracked landmarks of the original and edited frames:
+    eye_shape_jitter   frame-to-frame jerk of eye width (blink-free shape), edited ÷ original
+    iris_size_jitter   spread of the iris-diameter ratio, edited ÷ original (an iris must not pulse)
+    blink_correlation  correlation of the eyelid-opening series, edited vs original (blinks stay where they were);
+                       only reported when the clip actually blinks or moves its lids"""
+    if len(lm_o) < 4:
+        return {}
+    so, oo, io = _eye_series(lm_o)
+    se, oe, ie = _eye_series(lm_e)
+    jerk = lambda x: float(np.abs(np.diff(x, 2, axis=0)).mean())  # noqa: E731
+    # floors (about a third of a pixel at 1080p) keep a ratio of two landmark-noise levels from reading as shake
+    out = {"eye_shape_jitter": (jerk(se) + 0.002) / (jerk(so) + 0.002)}
+    if io.size and ie.size:
+        out["iris_size_jitter"] = (float(ie.std(0).mean()) + 0.005) / (float(io.std(0).mean()) + 0.005)
+    if oo.std(0).mean() > 0.01:
+        out["blink_correlation"] = float(np.mean([np.corrcoef(oo[:, k], oe[:, k])[0, 1] for k in range(oo.shape[1])]))
+    return out
 
 
 def _nearest(observations, lm_ref: np.ndarray, w: int, h: int):
@@ -227,6 +268,7 @@ def evaluate_render(ctx: JobContext) -> dict:
         metrics["flicker"] = correction_flicker(win_o, win_e, rois)
     if len(lm_o) > 3:
         metrics["landmark_jitter"] = landmark_jitter(lm_e) / (landmark_jitter(lm_o) + 1e-6)
+        metrics.update(eye_metrics(lm_o, lm_e))
     metrics["frames_measured"] = len(sample)
     reports = [("visual", metrics)]
     if "voice" in doc.modules and doc.modules["voice"].enabled:

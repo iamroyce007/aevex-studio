@@ -250,3 +250,25 @@ def test_profile_eye_model_api(client, media_dir):
 
     assert client.delete(f"/api/characters/{cid}", params={"confirm": c["display_name"]}).json()["status"] == "deleted"
     assert get_storage().list_prefix(f"characters/{cid}/") == []
+
+
+def _report(values):  # synthetic eye report: {property: (value, std, estimated)}
+    return {"properties": {k: {"value": v, "std": s, "estimated": e} for k, (v, s, e) in values.items()}}
+
+
+def test_profile_comparison_separates_age_change_from_stable_anatomy():
+    from aevex.pipeline.eyes import compare_reports
+
+    young = _report({"lower_lid_fullness.R": (1.0, 0.4, True), "eye_spacing": (38.0, 0.5, True),
+                     "eye_prominence.R": (25.0, 2.0, False), "tear_trough.R": (-1.0, 0.5, True)})
+    old = _report({"lower_lid_fullness.R": (3.5, 0.4, True), "eye_spacing": (41.0, 0.5, True),
+                   "eye_prominence.R": (22.0, 2.0, True), "tear_trough.R": (-1.4, 0.5, True)})
+    cmp = compare_reports([{"id": "b", "label": "1990s", "approx_age": 62, "report": old},
+                           {"id": "a", "label": "1960s", "approx_age": 30, "report": young}])
+    P = cmp["properties"]
+    assert [p["id"] for p in cmp["profiles"]] == ["a", "b"]  # ordered by age
+    assert P["lower_lid_fullness.R"]["kind"] == "age_related" and P["lower_lid_fullness.R"]["z"] > 2
+    assert "changes" in P["lower_lid_fullness.R"]["note"]
+    assert P["eye_spacing"]["kind"] == "stable" and "not treated as an age change" in P["eye_spacing"]["note"]
+    assert P["tear_trough.R"]["note"] == "no change beyond the uncertainty"
+    assert P["eye_prominence.R"]["change"] is None  # not estimated in one profile: no comparison made

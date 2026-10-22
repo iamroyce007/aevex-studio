@@ -36,7 +36,7 @@ Specifications received after Phase 12 (specs 9–19) are tracked as a checklist
 | E Body editing | 9 | ⏳ |
 | G Hair grooming | 17 | ⏳ |
 | H Multi-angle / profiles | 18 | 🔄 3D-aware edits to ~45°; audit open |
-| I Eye reconstruction | 19 | 🔄 Phases 1–3: multi-reference periocular fit, evidence, API and UI (`test_periocular.py`) |
+| I Eye reconstruction | 19 | 🔄 Phases 1–4 done (fit, evidence, Eye Reconstruction module in renders), Phase 5 comparison done; strand brows/lashes and real-footage benchmark open (`test_periocular.py`, `test_eye_reconstruction.py`) |
 | F Audit and benchmarks | 13 | ⏳ last |
 
 ## Phase details
@@ -291,4 +291,7 @@ Status:
   exclusions are kept.
 - **API and UI:** `GET /age-profiles/{id}/eyes`, `PUT …/eyes/exclusions`, and the Eyes panel on the
   Age profiles tab.
-- **Not yet:** rendering eye edits into video (Phase 4 onward).
+- **Phase 4:** the Eye Reconstruction module renders the edits into video. Pose-projected 3D eye geometry
+  moves the eye as a unit, the iris is never resized and blinks are kept; reference guidance follows
+  only age-related soft tissue.
+- **Phase 5:** a comparison of eye properties across age profiles.

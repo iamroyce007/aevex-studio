@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge, btn, btnPrimary, ErrorText, input, Section } from "@/components/ui";
 import { API, api, type Job } from "@/lib/api";
+import EyeComparison from "./EyeComparison";
 import EyeEvidence from "./EyeEvidence";
 
 interface Profile { id: string; label: string; age_group: string | null; approx_age: number | null; age_source: string; status: string; references: number; frames: number; selected_frames: number; actor_age_range: [number, number] | null; features: Record<string, any> }
@@ -29,6 +30,7 @@ export default function ProfilesTab({ cid }: { cid: string }) {
         <p className="text-[11px] text-mute">Profiles group references by the actor&apos;s age at recording (from recording date + verified birth date).
           Building one creates the appearance model used by Reference De-Aging; profile IDs are selected in the editor&apos;s Reference tab.</p>
         <ErrorText error={err} />
+        <EyeComparison cid={cid} />
         {profiles.data?.map((p) => (
           <div key={p.id} className="rounded border border-line bg-panel p-3 text-xs space-y-1">
             <div className="flex items-center gap-2">

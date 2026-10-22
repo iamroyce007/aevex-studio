@@ -8,12 +8,13 @@ import { evaluate, type Interp, isAnimated, removeKey, setKey, type Stored } fro
 import { PRESETS } from "@/lib/presets";
 import { modulesOf, type Side, useEditor } from "@/lib/store";
 import { PeoplePanel, ScopeBar } from "./People";
+import { EyeReferenceSummary, ProfilePicker } from "./ProfilePicker";
 
 export const TABS: [string, string][] = [["look", "Look"], ["skin", "Skin"], ["shape", "Age & shape"], ["features", "Features"],
                                          ["ai", "AI"], ["audio", "Audio"], ["export", "Export"]];
 const MODULE_TAB: Record<string, string> = {
   skin: "skin", skin_details: "skin", under_eye: "skin", marks: "skin", age: "shape", firmness: "shape", face_geometry: "shape",
-  cheek_contour: "shape",
+  cheek_contour: "shape", eye_reconstruction: "features",
   neck: "shape", eyes: "features", eyebrows: "features", eyelashes: "features", hair: "features", reference: "ai", voice: "audio",
   temporal: "export", brush: "look",
 };
@@ -102,7 +103,10 @@ function ControlRow({ m, c, st, side }: { m: Module; c: Control; st?: FeatureSta
         </select>
       )}
       {c.kind === "toggle" && <input type="checkbox" disabled={disabled} checked={Boolean(v)} onChange={(e) => put(e.target.checked)} className="mt-1 accent-[var(--color-accent)]" />}
-      {c.kind === "profile" && (
+      {c.kind === "profile" && (c.id === "age_profile" || c.id === "secondary_profile") && (
+        <ProfilePicker disabled={disabled} value={String(v ?? "")} onChange={put} needEyes={m.id === "eye_reconstruction"} />
+      )}
+      {c.kind === "profile" && c.id !== "age_profile" && c.id !== "secondary_profile" && (
         <input disabled={disabled} value={String(v ?? "")} placeholder="Profile or generated reference id" onChange={(e) => put(e.target.value)}
                className="mt-1 w-full rounded bg-panel-2 border border-line text-[12px] p-1" />
       )}
@@ -169,6 +173,7 @@ function ModuleSection({ m, features, filter, forceOpen }: { m: Module; features
             <div key={g} className="mt-1">
               {g && groups.length > 1 && <div className="text-[11px] text-mute mt-2 mb-0.5">{g}</div>}
               {controls.filter((c) => (c.group || "") === g).map((c) => <ControlRow key={c.id} m={m} c={c} st={features[c.feature]} side={side} />)}
+              {m.id === "eye_reconstruction" && g === "Reference" && <EyeReferenceSummary profileId={String(state?.params.age_profile ?? "")} />}
             </div>
           ))}
         </div>

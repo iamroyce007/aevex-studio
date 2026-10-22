@@ -26,7 +26,7 @@ the same things on your footage.
 | Imported 3D accessories | Tested | GLB import, scaling, catalogue and deletion (`test_cgi.py`) |
 | Jewellery on the neck | Tested (synthetic chain) | Detected; untouched by neck edits; not dragged by reshaping (`test_ornaments.py`). Reference-only pendant test still open |
 | Cheek contouring | Tested | Inward contour, pinned features, untouched background, sides, confidence (`test_cheek_contour.py`) |
-| Eye reconstruction from references | Partly tested | Multi-view fit on synthetic views with a known answer; consistency on one turning stock clip; API path (`test_periocular.py`). Not yet applied to video; no authorised multi-angle footage |
+| Eye reconstruction from references | Partly tested | Multi-view fit on synthetic views with a known answer; consistency on one turning stock clip; API path (`test_periocular.py`). Eye edits in video: unit moves, iris unscaled, blinks kept, 3D prominence, stable over a clip (`test_eye_reconstruction.py`). No authorised multi-angle footage |
 | Live render playback | Tested | Signed HLS stream, end marker, playable copy, one render at a time (`test_people_renders.py`) |
 | Server restart mid-render | Tested | Interrupted jobs are recorded as failed with a clear message (`test_people_renders.py`) |
 | Long clips (minutes) | Exercised, not benchmarked | A 4-min 1080p multi-person clip renders end to end; speed depends on face size (≈1–10 fps on an M1) |
@@ -44,6 +44,9 @@ Thresholds are starting points, calibrated on synthetic cases; tune them on your
 | `flicker` | ≤ 1.5 | Motion-compensated change of the correction layer (8-bit levels) |
 | `landmark_jitter` | ≤ 1.3 | Re-tracked landmark acceleration, edited ÷ original |
 | `expression` | ≤ 0.08 | Mean change of 12 expression blendshapes |
+| `eye_shape_jitter` | ≤ 1.3 | Eye-width jerk from re-tracked landmarks, edited ÷ original |
+| `iris_size_jitter` | ≤ 1.3 | Spread of the iris-diameter ratio, edited ÷ original (an iris must not pulse) |
+| `blink_correlation` | ≥ 0.9 | Eyelid-opening series, edited vs original (blinks stay where they were); only when the clip blinks |
 | `av_offset_ms` | \|x\| ≤ 20 | Audio envelope lag against the original |
 | `intelligibility` | ≥ 0.8 | Band-envelope correlation (a STOI-like proxy, not STOI) |
 

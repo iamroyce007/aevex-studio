@@ -242,7 +242,10 @@ def _eye_out(db: Session, p: AgeProfile, user: User, rep: dict | None) -> dict:
     for fid, e in rep["references"].items():
         f = frames.get(fid)
         e["thumb_url"] = frame_out(f, user)["thumb_url"] if f is not None else None
-    return {"status": "ready", **rep, "exclusions": (p.features or {}).get("eye_exclusions", {})}
+    from aevex.pipeline.eyes import PRIVATE_KEYS
+
+    return {"status": "ready", **{k: v for k, v in rep.items() if k not in PRIVATE_KEYS},
+            "exclusions": (p.features or {}).get("eye_exclusions", {})}
 
 
 @router.get("/age-profiles/{profile_id}/eyes")
@@ -282,6 +285,16 @@ def set_eye_exclusions(profile_id: str, body: EyeExclusions, user: User = Depend
         raise HTTPException(409, str(exc)) from exc
     db.refresh(p)
     return _eye_out(db, p, user, rep)
+
+
+@router.get("/characters/{character_id}/eyes/comparison")
+def compare_eye_models(character_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Eye properties across this character's age profiles: which changed beyond their uncertainty, with stable
+    anatomy (spacing, width, tilt, iris) kept apart from age-related soft tissue."""
+    from aevex.pipeline.eyes import character_comparison
+
+    c = require_character(db, character_id, user)
+    return character_comparison(c.id)
 
 
 @router.delete("/age-profiles/{profile_id}", status_code=204)

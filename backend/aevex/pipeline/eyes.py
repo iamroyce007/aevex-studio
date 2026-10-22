@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import cv2
@@ -91,7 +92,100 @@ def report(obs: list[EyeObservation], entries: dict[str, dict], exclusions: dict
         cov["requests"].insert(0, f"Only {len(obs)} usable reference(s): results stay close to a generic eye shape.")
         cov["sufficient"] = False
     return {"version": 1, "properties": props, "references": entries, "coverage": cov, "notes": notes,
-            "noise_cm": round(f.noise, 4)}
+            "noise_cm": round(f.noise, 4), **shape_record(f)}
+
+
+def shape_record(f) -> dict:
+    """The fitted shape and its per-axis uncertainty (canonical cm), for rendering; never sent to the browser."""
+    from aevex.ml.periocular.fit import VERTS
+
+    sd = np.sqrt(np.maximum(np.einsum("vii->vi", f.cov), 0))
+    return {"verts": list(VERTS), "shape": np.round(f.shape, 4).tolist(), "sd": np.round(sd, 4).tolist()}
+
+
+PRIVATE_KEYS = ("verts", "shape", "sd")
+
+
+@dataclass
+class EyeShape:
+    """A fitted periocular shape: canonical cm (MediaPipe canonical axes) and per-axis standard deviation."""
+
+    shape: np.ndarray  # (len(VERTS), 3)
+    sd: np.ndarray  # (len(VERTS), 3)
+
+    @classmethod
+    def from_fit(cls, f) -> "EyeShape":
+        r = shape_record(f)
+        return cls(np.asarray(r["shape"]), np.asarray(r["sd"]))
+
+
+def eye_profile_ids(doc) -> list[str]:
+    ids: list[str] = []
+    for mods in [doc.modules] + [p.modules for p in doc.people or () if p.modules is not None]:
+        st = mods.get("eye_reconstruction")
+        if st is not None and st.enabled and isinstance(st.params.get("age_profile"), str) and st.params.get("age_profile"):
+            ids.append(st.params["age_profile"])
+    return list(dict.fromkeys(ids))
+
+
+def load_eye_shapes(doc, notes: list[str] | None = None) -> dict[str, EyeShape]:
+    """Fitted eye shapes of the profiles the document uses, re-checking consent on every load."""
+    from aevex.services.consent import ConsentError
+
+    out: dict[str, EyeShape] = {}
+    for pid in eye_profile_ids(doc):
+        with session_scope() as db:
+            prof = db.get(AgeProfile, pid)
+            if prof is None or prof.status != "ready":
+                if notes is not None:
+                    notes.append("eye reconstruction: the selected age profile is not built yet")
+                continue
+            try:
+                require_consent(db, prof.character_id, "face_reference")
+            except ConsentError:
+                if notes is not None:
+                    notes.append("eye reconstruction: no active consent for the selected character; reference ignored")
+                continue
+            cid = prof.character_id
+        rep = load_eye_report(cid, pid)
+        if rep is None or "shape" not in rep:
+            if notes is not None:
+                notes.append("eye reconstruction: rebuild the age profile to create its eye model")
+            continue
+        out[pid] = EyeShape(np.asarray(rep["shape"]), np.asarray(rep["sd"]))
+    return out
+
+
+class VideoEyeFits:
+    """Each tracked person's own eye shape, fitted once from the analysed frames of this video (the same fitter as
+    for references), so reference guidance moves only what differs."""
+
+    MAX_FRAMES = 80
+
+    def __init__(self, analysis):
+        self.a = analysis
+        self._fits: dict[int, EyeShape | None] = {}
+
+    def get(self, track: int) -> EyeShape | None:
+        if track not in self._fits:
+            self._fits[track] = self._fit(track)
+        return self._fits[track]
+
+    def _fit(self, track: int) -> EyeShape | None:
+        from aevex.ml.periocular.fit import EyeObservation, fit
+
+        a = self.a
+        idx = np.nonzero(np.asarray(a.obs_track) == track)[0]
+        if len(idx) < 3:
+            return None
+        idx = idx[np.linspace(0, len(idx) - 1, min(len(idx), self.MAX_FRAMES)).astype(int)]
+        obs = [EyeObservation(f"o{i}", a.landmarks_px(int(i), a.width, a.height)[:, :2], np.asarray(a.obs_blend[i]),
+                              float(np.clip(a.obs_presence[i], 0.05, 1))) for i in idx]  # spread over the clip
+        try:
+            return EyeShape.from_fit(fit(obs))
+        except (ValueError, np.linalg.LinAlgError):
+            return None
+
 
 
 def summary(rep: dict) -> dict:
@@ -153,3 +247,76 @@ def load_eye_report(character_id: str, profile_id: str) -> dict | None:
 
 def frames_by_id(db, ids: list[str]) -> dict[str, ReferenceFrame]:
     return {f.id: f for f in db.scalars(select(ReferenceFrame).where(ReferenceFrame.id.in_(ids or [""])))}
+
+
+_video_fits: dict[tuple, VideoEyeFits] = {}
+
+
+def video_eye_fits(project_id: str | None, analysis) -> VideoEyeFits:
+    """One fitter per analysed video, kept across previews (fits are made lazily, per person)."""
+    key = (project_id, analysis.frame_count, len(analysis.obs_frame))
+    if key not in _video_fits:
+        while len(_video_fits) >= 8:
+            _video_fits.pop(next(iter(_video_fits)))
+        _video_fits[key] = VideoEyeFits(analysis)
+    return _video_fits[key]
+
+
+# --- historical age profiles ---------------------------------------------------------------------------------------
+
+# Stable anatomy does not change with adult age; a difference between profiles points to lenses, pose coverage or a
+# wrong identity, never to ageing. Soft tissue (lids, fat pads, brow position) does change, so references guide it.
+STABLE = ("eye_spacing", "eye_width", "inclination", "iris_size")
+AGE_RELATED = ("eyelid_opening", "upper_lid_fullness", "lower_lid_fullness", "tear_trough", "brow_height",
+               "eye_depth", "eye_prominence")
+
+
+def compare_reports(items: list[dict]) -> dict:
+    """Compare eye properties across a character's age profiles.
+
+    ``items``: [{"id", "label", "approx_age", "report"}] in any order. A change is called out only when it exceeds
+    twice the combined uncertainty of the two estimates, and only between estimated values."""
+    items = sorted(items, key=lambda i: (i.get("approx_age") is None, i.get("approx_age") or 0))
+    names = sorted({k for i in items for k in i["report"]["properties"] if not k.endswith(".asymmetry")})
+    out = {}
+    for name in names:
+        base = name.split(".")[0]
+        kind = "stable" if base in STABLE else "age_related" if base in AGE_RELATED else "other"
+        rows = []
+        for i in items:
+            p = i["report"]["properties"].get(name)
+            if p is None:
+                continue
+            rows.append({"profile": i["id"], "label": i["label"], "approx_age": i.get("approx_age"), "value": p["value"],
+                         "std": p["std"], "estimated": p["estimated"]})
+        est = [r for r in rows if r["estimated"] and r["value"] is not None]
+        entry = {"kind": kind, "profiles": rows, "change": None, "z": None, "note": None}
+        if len(est) >= 2:
+            a, b = est[0], est[-1]
+            change = b["value"] - a["value"]
+            z = change / max(float(np.hypot(a["std"], b["std"])), 1e-6)
+            entry.update(change=round(change, 2), z=round(z, 2))
+            if abs(z) >= 2 and kind == "stable":
+                entry["note"] = ("differs between profiles although it is stable anatomy: likely lens, pose coverage or "
+                                 "a reference of someone else; not treated as an age change")
+            elif abs(z) >= 2:
+                entry["note"] = f"changes between {a['label']} and {b['label']}"
+            else:
+                entry["note"] = "no change beyond the uncertainty"
+        elif rows:
+            entry["note"] = "estimated in fewer than two profiles"
+        out[name] = entry
+    return {"profiles": [{"id": i["id"], "label": i["label"], "approx_age": i.get("approx_age")} for i in items],
+            "properties": out}
+
+
+def character_comparison(character_id: str) -> dict:
+    with session_scope() as db:
+        profs = [(p.id, p.label, p.approx_age) for p in db.scalars(
+            select(AgeProfile).where(AgeProfile.character_id == character_id, AgeProfile.status == "ready"))]
+    items = []
+    for pid, label, age in profs:
+        rep = load_eye_report(character_id, pid)
+        if rep is not None:
+            items.append({"id": pid, "label": label, "approx_age": age, "report": rep})
+    return compare_reports(items)
