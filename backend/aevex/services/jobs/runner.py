@@ -164,7 +164,40 @@ def enqueue(job: Job) -> None:
         _thread_executor().submit(run_job, job.id)
 
 
-def request_cancel(db: Session, job: Job) -> Job:
+def supersede(db: Session, *, kind: str, project_id: str, reason: str) -> list[str]:
+    """Cancel this project's queued and running jobs of ``kind`` (a newer request replaces them)."""
+    ids = []
+    for job in db.query(Job).filter(Job.kind == kind, Job.project_id == project_id, Job.status.in_(("queued", "running"))):
+        request_cancel(db, job, commit=False)
+        job.message = reason
+        ids.append(job.id)
+    db.commit()
+    return ids
+
+
+_recovered = False
+
+
+def recover_interrupted(*, force: bool = False) -> int:
+    """In-process (thread) jobs do not survive a restart: record the ones that were cut off as failed.
+    Runs once per process (later app instances in the same process share its live thread pool)."""
+    global _recovered
+    if get_settings().job_backend == "celery" or (_recovered and not force):
+        return 0
+    _recovered = True
+    n = 0
+    with session_scope() as db:
+        for job in db.query(Job).filter(Job.status.in_(("queued", "running"))):
+            job.status = "failed"
+            job.error = "Interrupted: the server restarted before this job finished. Start it again."
+            job.finished_at = utcnow()
+            n += 1
+    if n:
+        log.warning("marked %d interrupted job(s) as failed", n)
+    return n
+
+
+def request_cancel(db: Session, job: Job, *, commit: bool = True) -> Job:
     job.cancel_requested = True
     if job.status == "queued":
         job.status = "cancelled"
@@ -173,7 +206,8 @@ def request_cancel(db: Session, job: Job) -> Job:
             from aevex.services.jobs.celery_app import celery_app
 
             celery_app.control.revoke(job.task_id)
-    db.commit()
+    if commit:
+        db.commit()
     return job
 
 

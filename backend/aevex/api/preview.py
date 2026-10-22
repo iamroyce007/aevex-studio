@@ -87,12 +87,13 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
         need_seg = needs_segmentation(doc) or body.view == "masks"
         for track in doc.targets.track_ids:
             i = a.observation(body.frame, track)
-            if i is None:
-                notes.append(f"track {track} not visible on this frame")
+            if i is None:  # this person is not on screen in this frame
                 continue
             lm = a.landmarks_px(i, w, h)
             seg = _segment((project.id, body.frame, track, w), frame, lm, w, h) if need_seg else None
             face = FaceFrame(body.frame, track, lm, a.obs_blend[i], None, float(a.obs_presence[i]))
+            person = doc.person_of(track)
+            extras["person"] = person.id if person else None
             if body.view == "masks":
                 from aevex.ml.face.regions import FaceRegions
 
@@ -101,13 +102,14 @@ def preview(project_id: str, body: PreviewRequest, user: User = Depends(get_curr
                 names = [m for m in body.masks if m in DEBUG_COLORS] or ["face_skin", "under_eye", "hair", "neck"]
                 out = visualize(out, regions, names)
             else:
-                out, ctx = process_face(out, face, doc, seg, extras=dict(extras))
+                tdoc = doc.for_track(track)  # this person's own edits, or the shared ones
+                out, ctx = process_face(out, face, tdoc, seg, extras=dict(extras))
                 from aevex.pipeline.graph import has_stage_work
 
                 notes.extend(ctx.applied)
                 for stage in ("geometry", "cgi"):
-                    if has_stage_work(doc, stage):
-                        out, sctx = process_face(out, face, doc, seg, extras=dict(extras), stages=(stage,))
+                    if has_stage_work(tdoc, stage):
+                        out, sctx = process_face(out, face, tdoc, seg, extras=dict(extras), stages=(stage,))
                         notes.extend(sctx.applied)
     if body.view == "mesh":  # tracked face mesh over the edited frame (region/landmark inspection)
         from aevex.ml.face.mesh import canonical_mesh
@@ -150,6 +152,9 @@ def start_render(project_id: str, body: RenderRequest, user: User = Depends(get_
 
     require_edit_rights(db, project)
     ExportOptions(**body.options)
+    from aevex.services.jobs import supersede
+
+    supersede(db, kind="render", project_id=project.id, reason="replaced by a newer render")  # one render at a time
     job = create_job(db, "render", project_id=project.id, user_id=user.id,
                      params={"preview": body.preview, "range": body.range, "options": body.options,
                              "document": doc.model_dump(mode="json")})

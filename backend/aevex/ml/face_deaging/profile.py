@@ -148,11 +148,15 @@ def frame_detail(img: np.ndarray, lm_px: np.ndarray, size: int = uv.UV_SIZE
     if lm_px.shape[1] == 2:
         lm_px = np.column_stack([lm_px, np.zeros(len(lm_px), np.float32)])
     atlas, conf = uv.unwrap(ops.to_float(img), lm_px, size)
-    reg = FaceRegions(img.shape, lm_px)
+    from aevex.ml.face.segmenter import head_crop_box, shared_segmenter
+
+    segm = shared_segmenter()  # hair and accessories in a reference must not become "skin" to transfer
+    seg = segm.segment(img, head_crop_box(lm_px, img.shape[1], img.shape[0])) if segm is not None else None
+    reg = FaceRegions(img.shape, lm_px, seg)
     reg.attach_image(img)
     hair = np.zeros(img.shape[:2], np.float32)
     x0, y0, x1, y1 = reg.roi
-    hair[y0:y1, x0:x1] = np.maximum(reg.full("facial_hair"), reg.full("hair"))
+    hair[y0:y1, x0:x1] = np.maximum.reduce([reg.full("facial_hair"), reg.full("hair"), reg.full("ornaments")])  # never transfer jewellery
     hair_uv, _ = uv.unwrap(hair, lm_px, size)
     w = conf * np.clip(1 - 1.5 * hair_uv, 0, 1)
     core = w > 0.3

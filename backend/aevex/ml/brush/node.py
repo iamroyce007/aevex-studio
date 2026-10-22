@@ -62,7 +62,8 @@ def heal_region(lab: np.ndarray, m: np.ndarray, r_px: float) -> np.ndarray:
     return filled
 
 
-def _apply_effect(lab: np.ndarray, effect: str, a: float, iod: float, r_px: float, m: np.ndarray) -> np.ndarray:
+def _apply_effect(lab: np.ndarray, effect: str, a: float, iod: float, r_px: float, m: np.ndarray,
+                  axes: tuple[np.ndarray, np.ndarray] = (np.array([1.0, 0.0]), np.array([0.0, 1.0]))) -> np.ndarray:
     L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
     out = lab.copy()
     if effect == "smooth":
@@ -70,10 +71,12 @@ def _apply_effect(lab: np.ndarray, effect: str, a: float, iod: float, r_px: floa
         for c in (1, 2):
             out[..., c] = lab[..., c] + (ops.gauss(lab[..., c], 2 * retouch.SB * iod) - lab[..., c]) * 0.6 * a
     elif effect == "wrinkles":
-        L2 = L + a * retouch.deep_crease_fill(L, iod) - a * 0.6 * retouch.ridge_height(L, iod, 0.03)
+        crease = a * retouch.deep_crease_fill(L, iod)
+        L2 = L + crease - a * 0.6 * retouch.ridge_height(L, iod, 0.03)
         bd = retouch.split(L2, iod)
         bd.mid = bd.mid * (1 - 0.5 * a)
-        out[..., 0] = retouch.reinject_fine(bd.join(), L, iod, 0.6)
+        L3 = retouch.reinject_fine(bd.join(), L, iod, 0.6)
+        out[..., 0] = retouch.texture_cover(L3, L, iod, ops.smoothstep(crease, 1.0, 4.0) * m, *axes)
     elif effect == "heal":
         healed = heal_region(lab, m, r_px)
         out = lab + (healed - lab) * min(a * 1.2, 1.0)
@@ -110,7 +113,7 @@ def apply(ctx: FaceContext, p: dict) -> None:
         x0, y0, x1, y1 = box
         mm = m[y0:y1, x0:x1]
         lab = ops.bgr2lab(ctx.work[y0:y1, x0:x1])
-        edited = _apply_effect(lab, s.target, strength * s.amount / 100.0, ctx.iod, r_px, mm)
+        edited = _apply_effect(lab, s.target, strength * s.amount / 100.0, ctx.iod, r_px, mm, (ctx.regions.ex, ctx.regions.ey))
         ctx.commit(ops.lab2bgr(edited), mm, box)
 
 

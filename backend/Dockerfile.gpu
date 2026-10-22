@@ -1,0 +1,11 @@
+# Worker image with onnxruntime-gpu (CUDA 12 runtime from the base image).
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+RUN apt-get update && apt-get install -y --no-install-recommends python3.11 python3.11-venv python3-pip ffmpeg libgl1 \
+    libglib2.0-0 libsndfile1 && rm -rf /var/lib/apt/lists/* && ln -sf /usr/bin/python3.11 /usr/local/bin/python
+WORKDIR /app
+COPY pyproject.toml ./
+COPY aevex ./aevex
+RUN python -m pip install --no-cache-dir -e ".[gpu]" && aevex models download
+ENV AEVEX_DATA_DIR=/data PYTHONUNBUFFERED=1
+VOLUME /data
+CMD ["aevex", "worker", "--queues", "media,vision,audio,training", "--concurrency", "2", "--pool", "threads"]

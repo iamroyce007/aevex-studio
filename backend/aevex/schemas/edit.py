@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal, Union
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from aevex.schemas.controls import MODULE_INDEX, Control, control_index
 
@@ -89,10 +89,26 @@ class AccessoryInstance(BaseModel):
     shadows: bool = True
     reflections: bool = True
     occlusion: bool = True
+    person: str | None = None  # a person's id: only that person wears it (None: everyone being edited)
 
 
 class Targets(BaseModel):
     track_ids: list[int] = Field(default_factory=lambda: [0])
+
+
+# Settings that belong to the whole clip rather than to a face: always taken from the shared edits.
+GLOBAL_MODULES = ("temporal", "voice")
+
+
+class Person(BaseModel):
+    """One person in the clip: the face tracks that show them (a person can be split across shots), whether
+    they are edited, and their own edits. ``modules=None`` means they use the shared edits."""
+
+    id: str = Field(min_length=1, max_length=40)
+    name: str = Field("", max_length=60)
+    tracks: list[int] = Field(min_length=1)
+    edit: bool = True
+    modules: dict[str, ModuleState] | None = None
 
 
 def _check_value(module: str, c: Control, v: ParamValue) -> None:
@@ -119,25 +135,77 @@ def _check_value(module: str, c: Control, v: ParamValue) -> None:
             raise ValueError(f"{module}.{c.id} must be a profile id")
 
 
+def _check_modules(modules: dict[str, ModuleState]) -> None:
+    for mid, state in modules.items():
+        if mid not in MODULE_INDEX:
+            raise ValueError(f"unknown module '{mid}'")
+        controls = control_index(mid)
+        for params in (state.params, state.left or {}, state.right or {}):
+            for pid, v in params.items():
+                if pid not in controls:
+                    raise ValueError(f"unknown control '{mid}.{pid}'")
+                _check_value(mid, controls[pid], v)
+
+
 class EditDocument(BaseModel):
     version: int = 1
     targets: Targets = Field(default_factory=Targets)
-    modules: dict[str, ModuleState] = Field(default_factory=dict)
+    modules: dict[str, ModuleState] = Field(default_factory=dict)  # shared edits (everyone without their own)
     features: dict[str, FeatureEdit] = Field(default_factory=dict)
     accessories: list[AccessoryInstance] = Field(default_factory=list)
+    # People in the clip. When set, ``targets`` is derived from it: the tracks of every edited person.
+    people: list[Person] | None = None
+    discarded: list[int] = Field(default_factory=list)  # tracks the user removed (not a person to edit)
+    _track_docs: dict[str, "EditDocument"] = PrivateAttr(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_params(self) -> "EditDocument":
-        for mid, state in self.modules.items():
-            if mid not in MODULE_INDEX:
-                raise ValueError(f"unknown module '{mid}'")
-            controls = control_index(mid)
-            for params in (state.params, state.left or {}, state.right or {}):
-                for pid, v in params.items():
-                    if pid not in controls:
-                        raise ValueError(f"unknown control '{mid}.{pid}'")
-                    _check_value(mid, controls[pid], v)
+        _check_modules(self.modules)
+        if self.people is not None:
+            seen: set[int] = set()
+            ids: set[str] = set()
+            for person in self.people:
+                if person.id in ids:
+                    raise ValueError(f"duplicate person id '{person.id}'")
+                ids.add(person.id)
+                if seen & set(person.tracks):
+                    raise ValueError(f"a face track belongs to two people: {sorted(seen & set(person.tracks))}")
+                seen |= set(person.tracks)
+                if person.modules is not None:
+                    _check_modules(person.modules)
+            gone = set(self.discarded)
+            self.targets = Targets(track_ids=sorted(t for p in self.people if p.edit for t in p.tracks if t not in gone))
         return self
+
+    def person_of(self, track: int) -> Person | None:
+        for p in self.people or ():
+            if track in p.tracks:
+                return p
+        return None
+
+    def for_track(self, track: int) -> "EditDocument":
+        """The document as it applies to one face: that person's own edits, or the shared ones."""
+        p = self.person_of(track)
+        if p is None or p.modules is None:
+            return self
+        if p.id not in self._track_docs:
+            modules = {k: v for k, v in p.modules.items() if k not in GLOBAL_MODULES}
+            modules.update({k: v for k, v in self.modules.items() if k in GLOBAL_MODULES})
+            view = self.model_copy(update={"modules": modules, "people": None})
+            view._track_docs = {}
+            self._track_docs[p.id] = view
+        return self._track_docs[p.id]
+
+    def edit_variants(self) -> list["EditDocument"]:
+        """Every distinct set of edits that some edited face uses (for whole-render decisions)."""
+        out: list[EditDocument] = []
+        seen: set[int] = set()
+        for t in self.targets.track_ids:
+            d = self.for_track(t)
+            if id(d) not in seen:
+                seen.add(id(d))
+                out.append(d)
+        return out or [self]
 
 
 def default_document() -> EditDocument:

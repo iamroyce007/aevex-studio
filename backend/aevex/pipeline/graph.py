@@ -47,8 +47,8 @@ class Node:
 NODES: list[Node] = []
 ORDER = [
     "skin_details", "marks", "under_eye", "age", "skin", "reference", "neck", "eyes", "eyebrows", "eyelashes", "hair",
-    "face_geometry_appearance", "firmness_texture", "brush_local", "eyebrows_shape", "under_eye_geometry",
-    "firmness_geometry", "reference_geometry", "face_geometry", "brush_lift", "geometry", "accessories",
+    "face_geometry_appearance", "cheek_contour_appearance", "firmness_texture", "brush_local", "eyebrows_shape", "under_eye_geometry",
+    "firmness_geometry", "reference_geometry", "face_geometry", "cheek_contour", "brush_lift", "geometry", "accessories",
 ]
 
 
@@ -143,12 +143,14 @@ def nodes_for(doc: EditDocument, stage: str = "appearance") -> list[Node]:
 
 
 def needs_segmentation(doc: EditDocument) -> bool:
-    return any(n.needs_segmentation for n in nodes_for(doc, "appearance") + nodes_for(doc, "geometry"))
+    return any(n.needs_segmentation for d in doc.edit_variants() for n in nodes_for(d, "appearance") + nodes_for(d, "geometry"))
 
 
 def has_stage_work(doc: EditDocument, stage: str) -> bool:
     """True when a non-'always' node of ``stage`` is enabled (an always-node alone has nothing to do)."""
-    return any(not n.always for n in nodes_for(doc, stage))
+    if stage == "cgi" and any(a.enabled for a in doc.accessories):
+        return True
+    return any(not n.always for d in doc.edit_variants() for n in nodes_for(d, stage))
 
 
 def process_face(frame: np.ndarray, face: FaceFrame, doc: EditDocument, seg: Segmentation | None = None,
@@ -195,8 +197,8 @@ def load_modules() -> None:
     import importlib
 
     for name in ("skin_details", "skin_marks", "under_eye", "transforms.skin", "transforms.age", "transforms.eyes",
-                 "transforms.hair", "transforms.neck", "eyebrows", "eyelashes", "facial_firmness", "face_geometry", "brush", "geometry_deformation",
-                 "face_deaging", "feature_tracking.masks"):
+                 "transforms.hair", "transforms.neck", "eyebrows", "eyelashes", "facial_firmness", "face_geometry", "cheek_contour", "brush", "geometry_deformation",
+                 "face_deaging", "feature_tracking.masks", "cgi.node"):
         try:
             importlib.import_module(f"aevex.ml.{name}.node" if "." not in name else f"aevex.ml.{name}")
         except ModuleNotFoundError as exc:

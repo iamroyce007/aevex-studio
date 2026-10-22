@@ -4,17 +4,26 @@ import * as Slider from "@radix-ui/react-slider";
 import { ChevronDown, ChevronRight, Diamond, RotateCcw, Search } from "lucide-react";
 import React, { useMemo, useState } from "react";
 import type { Control, FeatureStatus, Module, ParamValue, Registry, Track } from "@/lib/api";
-import { abs } from "@/lib/api";
 import { evaluate, type Interp, isAnimated, removeKey, setKey, type Stored } from "@/lib/keyframes";
 import { PRESETS } from "@/lib/presets";
-import { type Side, useEditor } from "@/lib/store";
+import { modulesOf, type Side, useEditor } from "@/lib/store";
+import { PeoplePanel, ScopeBar } from "./People";
 
 export const TABS: [string, string][] = [["look", "Look"], ["skin", "Skin"], ["shape", "Age & shape"], ["features", "Features"],
                                          ["ai", "AI"], ["audio", "Audio"], ["export", "Export"]];
 const MODULE_TAB: Record<string, string> = {
   skin: "skin", skin_details: "skin", under_eye: "skin", marks: "skin", age: "shape", firmness: "shape", face_geometry: "shape",
+  cheek_contour: "shape",
   neck: "shape", eyes: "features", eyebrows: "features", eyelashes: "features", hair: "features", reference: "ai", voice: "audio",
   temporal: "export", brush: "look",
+};
+/** Presets that only set one module's own controls (other edits are untouched). */
+const MODULE_PRESETS: Record<string, [string, Record<string, number>][]> = {
+  cheek_contour: [
+    ["Subtle", { cheek_fat: -30, buccal: -20, puffiness: -25, naturalness: 70 }],
+    ["Moderate", { cheek_fat: -55, buccal: -40, lower_cheek: -30, puffiness: -40, cheekbone_definition: 25, naturalness: 60 }],
+    ["Defined", { cheek_fat: -70, buccal: -60, lower_cheek: -45, puffiness: -50, cheekbone_definition: 55, jawline_definition: 50, naturalness: 50 }],
+  ],
 };
 const PRESET_TEXT: Record<string, string> = {
   clear: "Remove every edit (brush strokes stay).", subtle: "Softer lines and fresher under-eyes; reads as well rested.",
@@ -31,7 +40,7 @@ function Status({ st }: { st?: FeatureStatus }) {
 function ControlRow({ m, c, st, side }: { m: Module; c: Control; st?: FeatureStatus; side: Side }) {
   const frame = useEditor((s) => s.frame);
   const stored = useEditor((s) => {
-    const ms = s.doc.modules[m.id];
+    const ms = modulesOf(s.doc, s.scope)[m.id];
     if (!ms) return undefined;
     const own = side === "both" ? undefined : ms[side]?.[c.id];
     return (own !== undefined ? own : ms.params[c.id]) as Stored | undefined;
@@ -107,9 +116,10 @@ function edited(m: Module, state: ReturnType<typeof useEditor.getState>["doc"]["
 }
 
 function ModuleSection({ m, features, filter, forceOpen }: { m: Module; features: Registry["features"]; filter?: (c: Control) => boolean; forceOpen?: boolean }) {
-  const state = useEditor((s) => s.doc.modules[m.id]);
+  const state = useEditor((s) => modulesOf(s.doc, s.scope)[m.id]);
   const toggle = useEditor((s) => s.toggleModule);
   const reset = useEditor((s) => s.resetModule);
+  const setParam = useEditor((s) => s.setParam);
   const [open, setOpen] = useState(false);
   const [side, setSide] = useState<Side>("both");
   const controls = filter ? m.controls.filter(filter) : m.controls;
@@ -137,6 +147,14 @@ function ModuleSection({ m, features, filter, forceOpen }: { m: Module; features
       {isOpen && (
         <div className="px-3 pb-3">
           {m.description && <p className="text-[11px] text-mute mb-1.5">{m.description}</p>}
+          {MODULE_PRESETS[m.id] && (
+            <div className="flex gap-1.5 mb-2">
+              {MODULE_PRESETS[m.id].map(([label, params]) => (
+                <button key={label} onClick={() => { reset(m.id); Object.entries(params).forEach(([k, v]) => setParam(m.id, k, v)); }}
+                        className="flex-1 rounded bg-panel-2 hover:bg-line text-[11px] py-1">{label}</button>
+              ))}
+            </div>
+          )}
           {m.sided && (
             <div className="flex rounded-md bg-ink p-0.5 mb-1.5" role="radiogroup" aria-label="Which side to edit">
               {(["both", "left", "right"] as Side[]).map((x) => (
@@ -159,29 +177,14 @@ function ModuleSection({ m, features, filter, forceOpen }: { m: Module; features
   );
 }
 
-function LookTab({ registry, tracks }: { registry: Registry; tracks: Track[] }) {
-  const { doc, applyPreset, setTracks } = useEditor();
-  const selected = doc.targets?.track_ids ?? [];
-  const editedModules = registry.modules.filter((m) => doc.modules[m.id] && m.controls.some((c) => edited(m, doc.modules[m.id], c)));
+function LookTab({ registry, tracks, fps }: { registry: Registry; tracks: Track[]; fps: number }) {
+  const { doc, scope, applyPreset } = useEditor();
+  const mods = modulesOf(doc, scope);
+  const editedModules = registry.modules.filter((m) => mods[m.id] && m.controls.some((c) => edited(m, mods[m.id], c)));
   const brush = registry.modules.find((m) => m.id === "brush");
   return (
     <div className="p-3 space-y-4">
-      {tracks.length > 1 && (
-        <div>
-          <div className="text-[12px] font-medium mb-1.5">Faces to edit</div>
-          <div className="flex gap-2 flex-wrap">
-            {tracks.map((t) => {
-              const on = selected.includes(t.track_index);
-              return (
-                <button key={t.track_index} onClick={() => setTracks(on ? selected.filter((x) => x !== t.track_index) : [...selected, t.track_index])}
-                        className={`w-11 h-11 rounded-md overflow-hidden border-2 ${on ? "border-accent" : "border-line opacity-60"}`} title={`Face ${t.track_index + 1}`}>
-                  {t.thumbnail_url && <img src={abs(t.thumbnail_url)} alt={`Face ${t.track_index + 1}`} className="w-full h-full object-cover" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {tracks.length > 1 && <PeoplePanel tracks={tracks} fps={fps} />}
       <div>
         <div className="text-[12px] font-medium mb-1.5">Start from a look</div>
         <div className="grid grid-cols-2 gap-1.5">
@@ -199,9 +202,9 @@ function LookTab({ registry, tracks }: { registry: Registry; tracks: Track[] }) 
         <ul className="text-[12px] space-y-0.5">
           {editedModules.map((m) => (
             <li key={m.id} className="flex justify-between"><span>{m.label}</span>
-              <span className="text-mute num">{m.controls.filter((c) => edited(m, doc.modules[m.id], c)).length} settings</span></li>
+              <span className="text-mute num">{m.controls.filter((c) => edited(m, mods[m.id], c)).length} settings</span></li>
           ))}
-          {(doc.modules.brush?.masks?.length ?? 0) > 0 && <li className="flex justify-between"><span>Brush</span><span className="text-mute num">{doc.modules.brush!.masks!.length} strokes</span></li>}
+          {(mods.brush?.masks?.length ?? 0) > 0 && <li className="flex justify-between"><span>Brush</span><span className="text-mute num">{mods.brush!.masks!.length} strokes</span></li>}
         </ul>
       </div>
       {brush && <ModuleSection m={brush} features={registry.features} forceOpen />}
@@ -209,17 +212,18 @@ function LookTab({ registry, tracks }: { registry: Registry; tracks: Track[] }) 
   );
 }
 
-export default function Inspector({ registry, tracks, tab, setTab, extras }: {
-  registry: Registry; tracks: Track[]; tab: string; setTab: (t: string) => void; extras: Record<string, { top?: React.ReactNode; bottom?: React.ReactNode }>;
+export default function Inspector({ registry, tracks, fps, tab, setTab, extras }: {
+  registry: Registry; tracks: Track[]; fps: number; tab: string; setTab: (t: string) => void;
+  extras: Record<string, { top?: React.ReactNode; bottom?: React.ReactNode }>;
 }) {
   const [q, setQ] = useState("");
   const [onlyEdited, setOnlyEdited] = useState(false);
-  const doc = useEditor((s) => s.doc);
+  const mods = useEditor((s) => modulesOf(s.doc, s.scope));
   const query = q.trim().toLowerCase();
   const filtering = query.length > 0 || onlyEdited;
   const filter = useMemo(() => (m: Module) => (c: Control) =>
-    (!query || c.label.toLowerCase().includes(query) || m.label.toLowerCase().includes(query)) && (!onlyEdited || edited(m, doc.modules[m.id], c)),
-  [query, onlyEdited, doc]);
+    (!query || c.label.toLowerCase().includes(query) || m.label.toLowerCase().includes(query)) && (!onlyEdited || edited(m, mods[m.id], c)),
+  [query, onlyEdited, mods]);
   const modules = (t: string) => registry.modules.filter((m) => MODULE_TAB[m.id] === t);
   return (
     <aside className="w-[360px] shrink-0 border-l border-line bg-panel flex flex-col min-h-0">
@@ -233,6 +237,7 @@ export default function Inspector({ registry, tracks, tab, setTab, extras }: {
           <input type="checkbox" checked={onlyEdited} onChange={(e) => setOnlyEdited(e.target.checked)} className="accent-[var(--color-accent)]" /> Edited only
         </label>
       </div>
+      <ScopeBar tracks={tracks} />
       {filtering ? (
         <div className="flex-1 overflow-y-auto">
           {registry.modules.filter((m) => m.id !== "brush").map((m) => <ModuleSection key={m.id} m={m} features={registry.features} filter={filter(m)} forceOpen />)}
@@ -247,7 +252,7 @@ export default function Inspector({ registry, tracks, tab, setTab, extras }: {
             ))}
           </div>
           <div className="flex-1 overflow-y-auto">
-            {tab === "look" ? <LookTab registry={registry} tracks={tracks} /> : (
+            {tab === "look" ? <LookTab registry={registry} tracks={tracks} fps={fps} /> : (
               <>
                 {extras[tab]?.top}
                 {modules(tab).map((m) => <ModuleSection key={m.id} m={m} features={registry.features} />)}

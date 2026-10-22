@@ -1,0 +1,16 @@
+# GPU override:  docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+# Gives the worker an NVIDIA GPU (needs the NVIDIA Container Toolkit) and installs onnxruntime-gpu.
+# The face pipeline is CPU code (OpenCV, MediaPipe, NumPy) and is not faster on a GPU; the GPU is used by
+# ONNX models and, if you supply an ffmpeg built with NVENC, by the h264_nvenc/hevc_nvenc encoders.
+services:
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

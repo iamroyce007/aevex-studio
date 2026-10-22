@@ -23,6 +23,7 @@ import numpy as np
 
 from aevex.ml import features
 from aevex.ml.imaging import ops
+from aevex.ml.transforms import retouch
 from aevex.pipeline.graph import FaceContext, Node, PROTECT_HOOKS, register_node
 
 MODE_GAIN = {"remove": 1.0, "reduce": 0.55, "preserve": 0.0, "enhance": -0.6, "reference_match": 0.55}
@@ -178,6 +179,16 @@ def apply(ctx: FaceContext, p: dict) -> None:
     if tp:
         f_now = L - ops.gauss(L, m.sp * 2)
         L = L - f_now + (1 - tp) * f_now + tp * pores_fine
+    # removed marks (spots, acne, pits, bumps, nicks) take texture from the clean skin around them; re-injecting
+    # their own fine detail would keep a scar's shiny, pore-less surface and its rim
+    marks = [g["acne"] * m.acne, g["post_acne_marks"] * m.post_acne, g["dark_spots"] * m.dark_spots,
+             g["scars_ice_pick"] * ops.smoothstep(m.icepick_depth, 1.0, 4.0),
+             g["scars_boxcar"] * ops.smoothstep(m.boxcar_depth, 1.0, 4.0),
+             g["bumps"] * ops.smoothstep(m.bump_height, 1.0, 4.0)]
+    removed = ops.smoothstep(np.maximum.reduce(marks), 0.25, 0.6)  # clear marks only, not every reddish pixel
+    if removed.any():
+        L0 = m.base + m.low + m.mid + m.fine
+        L = retouch.texture_cover(L, L0, ctx.iod, removed, ctx.regions.ex, ctx.regions.ey)
     edited = ops.lab2bgr(np.dstack([L, a, b]))
     ctx.commit(edited, skin_full[y0:y1, x0:x1], box)
 

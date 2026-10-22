@@ -22,6 +22,11 @@ async def lifespan(app: FastAPI):
     from aevex.services.seed import seed_builtin
 
     seed_builtin()
+    from aevex.services.jobs import recover_interrupted
+    from aevex.services.renders import clean_live
+
+    recover_interrupted()
+    clean_live()
     yield
 
 

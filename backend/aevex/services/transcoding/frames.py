@@ -192,6 +192,7 @@ class FrameEncoder:
         extra_maps: list[str] | None = None,
         video_filter: str | None = None,
         fps_mode: str = "passthrough",
+        extra_outputs: list[list[str]] | None = None,
     ):
         s = get_settings()
         self.width, self.height, self.depth = width, height, depth
@@ -209,6 +210,8 @@ class FrameEncoder:
         if video_filter:
             cmd += ["-vf", video_filter]
         cmd += ["-fps_mode", fps_mode, *output_args, str(out_path)]
+        for extra in extra_outputs or []:  # further outputs of the same frames (each carries its own -map/codec args)
+            cmd += extra
         self.command = cmd
         self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
         self._pump = _StderrPump(self._proc.stderr)

@@ -41,6 +41,7 @@ class JobOut(ORM):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+    live_url: str | None = None  # renders: the stream of frames rendered so far
 
 
 class ProjectSummary(ORM):

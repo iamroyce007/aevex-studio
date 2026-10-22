@@ -40,6 +40,7 @@ class ExportPlan:
     extra_inputs: list[list[str]]
     extra_maps: list[str]
     notes: list[str] = field(default_factory=list)
+    extra_outputs: list[list[str]] = field(default_factory=list)  # e.g. the live preview stream
 
     @property
     def extension(self) -> str:
@@ -168,6 +169,7 @@ def open_encoder(plan: ExportPlan, out_path: Path, *, width: int, height: int, t
         extra_maps=plan.extra_maps,
         video_filter=plan.video_filter,
         fps_mode=plan.fps_mode,
+        extra_outputs=plan.extra_outputs,
     )
 
 

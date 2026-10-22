@@ -102,6 +102,9 @@ def apply(ctx: FaceContext, p: dict) -> None:
         # restore pores, but not the fine lines that were just filled
         on_crease = ops.smoothstep(retouch.crease_depth(L0, iod, 0.012), 0.8, 3.0) * np.clip(fade + lift / 4.0, 0, 1)
         lab[..., 0] = retouch.reinject_fine(lab[..., 0], L0, iod, 0.85 * (1 - on_crease))
+        # the filled lines get the person's own skin texture, cloned from clean skin beside them
+        removed = np.clip(ops.smoothstep(np.abs(lift), 1.0, 4.0) + on_crease * ops.smoothstep(np.abs(lift), 0.3, 1.5), 0, 1)
+        lab[..., 0] = retouch.texture_cover(lab[..., 0], L0, iod, removed, ctx.regions.ex, ctx.regions.ey)
     commit_mask = np.maximum.reduce([m[k] * (s[k] > 0) for k in m] + [skin * (young + old > 0)])
     ctx.commit(ops.lab2bgr(lab), commit_mask, box)
 

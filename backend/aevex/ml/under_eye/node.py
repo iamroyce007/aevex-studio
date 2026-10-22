@@ -25,6 +25,7 @@ import numpy as np
 
 from aevex.ml import features
 from aevex.ml.imaging import ops
+from aevex.ml.transforms import retouch
 from aevex.pipeline.graph import FaceContext, Node, register_node
 
 KEYS = ("puffiness", "dark_circles", "shadow_correction", "hollows", "wrinkles", "fine_creases", "pigmentation",
@@ -139,6 +140,9 @@ def apply(ctx: FaceContext, p: dict) -> None:
         bh = ops.blackhat(Lc, r) * el
         lift += bh * (s["wrinkles"] * ue + s["crows_feet"] * cf)
     Lc = Lc + lift * expression_keep
+    if lift.any():  # filled creases get texture cloned from the clean lid/cheek skin beside them
+        Lc = retouch.texture_cover(Lc, L, iod, ops.smoothstep(lift * expression_keep, 1.0, 4.0),
+                                   ctx.regions.ex, ctx.regions.ey)
     if s["texture"]:
         fine = Lc - ops.gauss(Lc, 0.006 * iod)
         Lc = Lc + s["texture"] * 0.8 * fine * ue

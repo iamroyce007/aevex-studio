@@ -62,8 +62,12 @@ def get_analysis(project_id: str, user: User = Depends(get_current_user), db: Se
             "presence_ranges": _ranges(frames.tolist()),
         })
     s = project.analysis_summary or {}
+    from aevex.pipeline.people import suggest_people
+
+    fps = (len(a.frame_times) - 1) / max(float(a.frame_times[-1] - a.frame_times[0]), 1e-6) if a.frame_count > 1 else 25.0
     return {
         "frame_count": a.frame_count,
+        "suggested_people": suggest_people(a, tracks, fps),
         "frame_times": [round(float(x), 6) for x in a.frame_times],
         "width": a.width, "height": a.height,
         "scene_cuts": s.get("scene_cuts", []),

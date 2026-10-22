@@ -46,7 +46,9 @@ def build_prompt(years_younger: int, target_age: int | None = None, extra: str =
         "colour grading, camera angle, framing and background. Make the change through natural youthful skin and structure: "
         "fewer and shallower wrinkles, tighter skin, less sagging around the jaw, cheeks and eyes, fuller healthy facial "
         "volume, even skin tone, and keep real skin texture with visible pores. No makeup, no beauty filter, no plastic "
-        "or airbrushed look, no change of identity. Photorealistic, same resolution and sharpness."
+        "or airbrushed look, no change of identity. Do not add, remove or change jewellery, earrings, nose pins, necklaces, "
+        "glasses, headwear, clothing or any accessory: keep exactly what is in this photo. Photorealistic, same resolution "
+        "and sharpness."
         + (f" {extra.strip()}" if extra.strip() else "")
     )
 

@@ -170,10 +170,18 @@ def analyze_project(ctx: JobContext) -> dict:
             project.analysis_key = akey
             project.analysis_summary = {**(project.analysis_summary or {}), **summary}
             doc = dict(project.edit_document or {})
-            if summary["tracks"] and not doc.get("targets"):
-                main = max(summary["tracks"], key=lambda t: t["num_frames"] * t["mean_face_px"])
-                doc["targets"] = {"track_ids": [main["track_index"]]}
+            if summary["tracks"]:
+                # track numbers are new after every analysis, so people (and discarded faces) start over;
+                # a person's own edits go back to the shared edits
+                from aevex.pipeline.analysis_store import load_analysis
+                from aevex.pipeline.people import initial_people, suggest_people
+
+                fps = (info.video.fps if info.video else None) or 25.0
+                people = initial_people(suggest_people(load_analysis(akey), summary["tracks"], fps))
+                doc.update(people=people, discarded=[],
+                           targets={"track_ids": sorted(t for p in people if p["edit"] for t in p["tracks"])})
                 project.edit_document = doc
+                project.document_version = (project.document_version or 1) + 1
             project.status = "ready"
         return {"frames": summary["frame_count"], "tracks": len(summary["tracks"]), "scene_cuts": summary["scene_cuts"]}
     except Exception:

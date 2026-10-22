@@ -11,14 +11,16 @@ export interface Module { id: string; label: string; panel: string; controls: Co
 export interface FeatureStatus { status: "available" | "experimental" | "unavailable" | "planned"; reason: string }
 export interface Registry { modules: Module[]; features: Record<string, FeatureStatus> }
 export interface Asset { id: string; kind: string; filename: string; size_bytes: number; media_info: any; created_at: string; url?: string | null; download_url?: string | null }
-export interface Job { id: string; kind: string; status: string; progress: number; stage: string; message: string; error: string | null; result: any; created_at: string }
+export interface Job { id: string; kind: string; status: string; progress: number; stage: string; message: string; error: string | null; result: any; created_at: string; params?: any; live_url?: string | null; finished_at?: string | null }
 export interface Project {
   id: string; name: string; status: string; created_at: string; updated_at: string; thumbnail_url?: string | null;
   source?: Asset | null; proxy?: Asset | null; audio?: Asset | null; analysis_summary?: any; edit_document?: any;
   document_version?: number; active_jobs?: Job[];
 }
-export interface Track { track_index: number; label: string | null; first_frame: number; last_frame: number; num_frames: number; best_frame: number; thumbnail_url: string | null; mean_face_px?: number }
-export interface Analysis { frame_count: number; frame_times: number[]; width: number; height: number; scene_cuts: number[]; tracks: Track[]; warnings: string[] }
+export interface Track { track_index: number; label: string | null; first_frame: number; last_frame: number; num_frames: number; best_frame: number; thumbnail_url: string | null; mean_face_px?: number; presence_ranges?: [number, number][] }
+/** Face tracks grouped into people by the server (identity embeddings), most prominent first. */
+export interface SuggestedPerson { tracks: number[]; cover: number; frames: number; prominence: number; main: boolean }
+export interface Analysis { frame_count: number; frame_times: number[]; width: number; height: number; scene_cuts: number[]; tracks: Track[]; warnings: string[]; suggested_people?: SuggestedPerson[] }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`${API}/api${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) } });

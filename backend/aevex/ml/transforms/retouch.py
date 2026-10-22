@@ -6,7 +6,8 @@ Band split (same convention as the skin-details engine):
   low  = G(0.05) − G(0.10)      folds, undulation, soft shading
   base = G(0.10·IOD)            illumination and facial volume
 Smoothing attenuates mid/low only away from structural edges (nose sides, jaw contour), so the
-face keeps its shape; the fine band is re-injected so retouched skin keeps real pores.
+face keeps its shape; the fine band is re-injected so retouched skin keeps real pores. Removed marks
+(lines, scars, spots) are covered with texture cloned from the person's clean skin nearby (texture_cover).
 """
 
 from __future__ import annotations
@@ -103,6 +104,57 @@ def reinject_fine(L_new: np.ndarray, L_orig: np.ndarray, iod: float, share: floa
     s = 2 * SP * iod
     f_new, f_orig = L_new - ops.gauss(L_new, s), L_orig - ops.gauss(L_orig, s)
     return L_new + share * (f_orig - f_new)
+
+
+TEXTURE_S = 0.018  # IOD: the texture layer (pores, grain, micro relief) that covering copies
+
+
+def texture_cover(L_new: np.ndarray, L_orig: np.ndarray, iod: float, defect: np.ndarray, ex: np.ndarray,
+                  ey: np.ndarray, amount: float = 1.0, exclude: np.ndarray | None = None) -> np.ndarray:
+    """Cover removed marks (lines, wrinkles, scars, nicks, spots) with this person's own skin texture.
+
+    Healing-brush principle: the corrected shading of ``L_new`` stays; inside ``defect`` (0..1) its
+    texture layer is replaced by texture cloned from clean skin nearby. Sixteen candidate offsets (two
+    rings, 0.05 and 0.10 IOD, in face-local axes so the clone moves with the face) are blended per pixel
+    by how clean the source is, with a fixed priority so one source dominates instead of averaging into
+    blur. The clone is contrast-matched to the clean skin around the mark.
+    """
+    d = np.clip(defect, 0, 1).astype(np.float32)
+    if exclude is not None:  # never cover jewellery, never clone it onto skin
+        d = d * (1 - np.clip(exclude, 0, 1))
+    if amount <= 0 or not (d > 0.05).any():
+        return L_new
+    t = TEXTURE_S * iod
+    tex_orig = (L_orig - ops.gauss(L_orig, t)).astype(np.float32)
+    clean = 1.0 - np.clip(ops.gauss(d, 0.01 * iod) * 1.5, 0, 1)
+    if exclude is not None:
+        clean = clean * (1 - np.clip(ops.gauss(exclude.astype(np.float32), 0.01 * iod) * 2, 0, 1))
+    h, w = d.shape
+    acc = np.zeros_like(tex_orig)
+    wsum = np.full_like(tex_orig, 1e-6)
+    k = 0
+    for ring in (0.05, 0.10):
+        for i in range(8):
+            ang = (i + 0.5 * (ring > 0.06)) * np.pi / 4
+            off = ring * iod * (np.cos(ang) * np.asarray(ex, np.float32) + np.sin(ang) * np.asarray(ey, np.float32))
+            mat = np.float32([[1, 0, off[0]], [0, 1, off[1]]])  # dst(x) = src(x + off)
+            flags = cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP
+            tk = cv2.warpAffine(tex_orig, mat, (w, h), flags=flags, borderMode=cv2.BORDER_REFLECT)
+            ck = cv2.warpAffine(clean, mat, (w, h), flags=flags, borderMode=cv2.BORDER_REFLECT)
+            c2 = ck * ck
+            wk = c2 * c2 * c2 * (0.3 ** k)
+            acc += wk * tk
+            wsum += wk
+            k += 1
+    src = acc / wsum
+    win = 0.08 * iod  # contrast of the surrounding clean texture vs the clone
+    # where little clean skin is nearby, fall back toward the original texture's own contrast
+    target = np.sqrt((ops.gauss(tex_orig ** 2 * clean, win) + 0.1 * ops.gauss(tex_orig ** 2, win)) / (ops.gauss(clean, win) + 0.1))
+    have = np.sqrt(ops.gauss(src ** 2, win)) + 1e-3
+    src = src * np.clip(target / have, 0.6, 2.5)
+    cover = np.clip(ops.gauss(d, 0.006 * iod) * amount, 0, 1)
+    tex_new = L_new - ops.gauss(L_new, t)
+    return L_new + cover * (src - tex_new)
 
 
 def to_lin(L: np.ndarray | float) -> np.ndarray:

@@ -32,6 +32,21 @@ def _iter_file(path: str, start: int, length: int, chunk: int = 1 << 20) -> Iter
             yield data
 
 
+@router.get("/live/{job_id}/{u}/{exp}/{sig}/{name}")
+def live_stream(job_id: str, u: str, exp: int, sig: str, name: str):
+    """A running (or just finished) render's HLS stream; the link is signed per job and user."""
+    from aevex.services.renders import SAFE_NAME, live_dir, live_signature_ok
+
+    if not SAFE_NAME.match(name) or not live_signature_ok(job_id, u, exp, sig):
+        raise HTTPException(403, "invalid or expired link")
+    path = live_dir(job_id) / name
+    if not path.is_file():
+        raise HTTPException(404, "not rendered yet")
+    if name.endswith(".m3u8"):
+        return Response(path.read_bytes(), media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+    return Response(path.read_bytes(), media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
+
+
 @router.get("/media/{asset_id}/content")
 def media_content(asset_id: str, request: Request, u: str, exp: int, sig: str, download: int = 0, db: Session = Depends(get_db)):
     if not verify_signature(f"asset:{asset_id}:{u}", exp, sig):

@@ -15,6 +15,7 @@ import numpy as np
 
 from aevex.ml.face import mesh as M
 from aevex.ml.face.segmenter import Segmentation
+from aevex.ml.imaging import ops
 
 WORK_IOD = 140.0  # masks are soft; this keeps lash bands ≥ 5 px while bounding cost
 
@@ -71,8 +72,7 @@ class FaceRegions:
         return m.astype(np.float32) / 255.0
 
     def soften(self, m: np.ndarray, rel: float) -> np.ndarray:
-        sigma = max(rel * self.iod, 0.5)
-        return cv2.GaussianBlur(m, (0, 0), sigma)
+        return ops.gauss(m, max(rel * self.iod, 0.5))
 
     def dilate(self, m: np.ndarray, rel: float) -> np.ndarray:
         r = max(int(round(rel * self.iod)), 1)
@@ -396,6 +396,44 @@ class FaceRegions:
         return self.soften(m.astype(np.float32) / 255.0, 0.2)
 
     @cached_property
+    def ornaments(self) -> np.ndarray:
+        """Jewellery and accessories on this person (chains, pendants, earrings, nose pins, collar metal).
+
+        The segmenter's accessory ("other") class finds the larger pieces; on the neck, where thin chains are
+        below its 256 px resolution, a pixel test adds structures whose colour is far from this person's skin
+        or that glint like metal, with fine contrast. The target footage decides what is jewellery: edits never
+        paint over these pixels, the face warp does not drag them, and texture is never cloned from or onto them."""
+        img = getattr(self, "_image_small", None)
+        out = self.blank()
+        if self.seg is not None:
+            out = np.maximum(out, np.clip((self.seg_channel("other") - 0.35) / 0.3, 0, 1) * self.dilate(self.head_zone, 0.3))
+        if img is not None and self.neck.any():
+            lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
+            L, a, b = lab[..., 0] * (100 / 255), lab[..., 1] - 128, lab[..., 2] - 128
+            core = self.face_skin > 0.8
+            if core.sum() > 40:
+                ar, br = float(np.median(a[core])), float(np.median(b[core]))
+                chroma = np.hypot(a - ar, b - br)
+                hp = L - cv2.GaussianBlur(L, (0, 0), max(0.02 * self.iod, 0.6))
+                contrast = cv2.GaussianBlur(np.abs(hp), (0, 0), max(0.008 * self.iod, 0.5))
+                glint = L - cv2.GaussianBlur(L, (0, 0), max(0.04 * self.iod, 0.8))
+                metal = np.maximum(np.clip((chroma - 10) / 10, 0, 1), np.clip((glint - 10) / 12, 0, 1)) * np.clip((contrast - 2) / 4, 0, 1)
+                zone = self.dilate(self.neck, 0.1) * (1 - self.dilate(self.facial_hair, 0.02)) * (1 - self.face_skin)  # chains reach past the neck edge
+                out = np.maximum(out, metal * zone)
+        return np.clip(self.soften(self.dilate(out, 0.008), 0.004) * 1.4, 0, 1)
+
+    @cached_property
+    def face_occluders(self) -> np.ndarray:
+        """Hair in front of the face that a face warp must not drag: fringes over the forehead and strands hanging
+        beside the face. Beards and moustaches (hair on the lower face, which the segmenter also calls hair) move
+        with the face, so the face outline below the eyes is excluded."""
+        oval = self.dilate(self.poly(self.P(M.FACE_OVAL)), 0.04)
+        eye = self.P([33, 263]).mean(0)
+        yy, xx = np.mgrid[0:self.shape[0], 0:self.shape[1]].astype(np.float32)
+        below_eyes = (((xx - eye[0]) * self.ey[0] + (yy - eye[1]) * self.ey[1]) > 0).astype(np.float32)
+        return self.soften(np.clip(self.hair - oval * below_eyes, 0, 1), 0.01)
+
+    @cached_property
     def hair(self) -> np.ndarray:
         """Hair connected to this person's head: segments touching the head zone are kept whole (long
         hair past the shoulders stays), other people's hair elsewhere in the crop is dropped."""
@@ -457,7 +495,7 @@ class FaceRegions:
 REGION_NAMES = [
     "face_skin", "forehead", "under_eye", "under_eye_bag", "tear_trough", "orbital_contour", "crows_feet",
     "nasolabial", "marionette", "perioral", "cheeks", "jowls", "jawline", "brows", "lash_line_upper",
-    "lash_line_lower", "iris", "sclera", "lips", "hair", "neck", "facial_hair",
+    "lash_line_lower", "iris", "sclera", "lips", "hair", "neck", "facial_hair", "ornaments", "face_occluders",
 ]
 
 DEBUG_COLORS = {
@@ -467,6 +505,7 @@ DEBUG_COLORS = {
     "jowls": (90, 60, 255), "jawline": (255, 255, 120), "brows": (0, 90, 255), "lash_line_upper": (255, 0, 120),
     "lash_line_lower": (255, 0, 200), "iris": (255, 180, 0), "sclera": (255, 255, 255), "lips": (60, 60, 255),
     "hair": (0, 200, 255), "neck": (255, 120, 120), "facial_hair": (0, 255, 255), "lower_face": (255, 0, 255),
+    "ornaments": (0, 215, 255), "face_occluders": (255, 255, 0),
 }
 
 

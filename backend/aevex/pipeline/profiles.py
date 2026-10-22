@@ -112,10 +112,19 @@ def build_profile_inline(profile_id: str, *, user_id: str | None = None, on_prog
                "has_shape": model.shape is not None, "built_at": datetime.now(timezone.utc).isoformat()}
     with session_scope() as db:
         prof = db.get(AgeProfile, profile_id)
-        prof.features, prof.features_key, prof.status = summary, key, "ready"
+        kept = {k: v for k, v in (prof.features or {}).items() if k == "eye_exclusions"}  # the user's choices survive rebuilds
+        prof.features, prof.features_key, prof.status = {**summary, **kept}, key, "ready"
         audit(db, "age_profile.built", "age_profile", profile_id, actor_id=user_id, character_id=cid,
               details={"n_frames": used, "coverage": summary["coverage"]}, commit=False)
     evict_profile(profile_id)
+    try:  # the eye model is part of the profile, but a failure there must not fail the appearance model
+        from aevex.pipeline.eyes import build_eye_model
+
+        summary["eyes"] = build_eye_model(profile_id, user_id=user_id)["coverage"]
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        with session_scope() as db:
+            prof = db.get(AgeProfile, profile_id)
+            prof.features = {**(prof.features or {}), "eyes": {"error": str(exc)}}
     progress(1.0)
     return summary
 
@@ -152,11 +161,15 @@ def evict_character(character_id: str) -> None:
 
 
 def profile_ids(doc: EditDocument) -> list[str]:
-    st = doc.modules.get("reference")
-    if st is None or not st.enabled:
-        return []
-    return [str(st.params.get(k)) for k in ("age_profile", "secondary_profile")
-            if isinstance(st.params.get(k), str) and st.params.get(k)]
+    """Profiles used by the shared edits or by any person's own edits."""
+    ids: list[str] = []
+    for mods in [doc.modules] + [p.modules for p in doc.people or () if p.modules is not None]:
+        st = mods.get("reference")
+        if st is None or not st.enabled:
+            continue
+        ids += [str(st.params.get(k)) for k in ("age_profile", "secondary_profile")
+                if isinstance(st.params.get(k), str) and st.params.get(k)]
+    return list(dict.fromkeys(ids))
 
 
 def load_profiles(doc: EditDocument, notes: list[str] | None = None, project_id: str | None = None) -> dict[str, LoadedProfile]:

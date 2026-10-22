@@ -1,0 +1,6 @@
+.venv
+var
+models
+tests
+**/__pycache__
+*.egg-info

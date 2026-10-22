@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -225,6 +226,62 @@ def build_profile(profile_id: str, user: User = Depends(get_current_user), db: S
     job = create_job(db, "build_age_profile", user_id=user.id, character_id=p.character_id, params={"profile_id": profile_id})
     enqueue(job)
     return job_out(job)
+
+
+class EyeExclusions(BaseModel):
+    exclusions: dict[str, list[str]]  # property (e.g. "eye_prominence") → reference frame ids left out of it
+
+
+def _eye_out(db: Session, p: AgeProfile, user: User, rep: dict | None) -> dict:
+    from aevex.api.references import frame_out
+    from aevex.pipeline.eyes import frames_by_id
+
+    if rep is None:
+        return {"status": "missing", "summary": (p.features or {}).get("eyes"), "exclusions": (p.features or {}).get("eye_exclusions", {})}
+    frames = frames_by_id(db, list(rep["references"]))
+    for fid, e in rep["references"].items():
+        f = frames.get(fid)
+        e["thumb_url"] = frame_out(f, user)["thumb_url"] if f is not None else None
+    return {"status": "ready", **rep, "exclusions": (p.features or {}).get("eye_exclusions", {})}
+
+
+@router.get("/age-profiles/{profile_id}/eyes")
+def get_eye_model(profile_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """The profile's multi-reference eye reconstruction: each property with its uncertainty and the references
+    behind it, how each reference was judged, and which angles are missing."""
+    from aevex.pipeline.eyes import load_eye_report
+
+    p = db.get(AgeProfile, profile_id)
+    if p is None:
+        raise HTTPException(404, "profile not found")
+    require_character(db, p.character_id, user)
+    return _eye_out(db, p, user, load_eye_report(p.character_id, p.id))
+
+
+@router.put("/age-profiles/{profile_id}/eyes/exclusions")
+def set_eye_exclusions(profile_id: str, body: EyeExclusions, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Leave references out of specific eye estimates (e.g. a blurred profile out of prominence) and refit."""
+    from aevex.ml.periocular.evidence import TASK_OF
+    from aevex.pipeline.eyes import build_eye_model
+    from aevex.services.consent import ConsentError
+
+    p = db.get(AgeProfile, profile_id)
+    if p is None:
+        raise HTTPException(404, "profile not found")
+    require_character(db, p.character_id, user, "editor")
+    unknown = sorted(set(body.exclusions) - set(TASK_OF))
+    if unknown:
+        raise HTTPException(422, f"unknown eye properties: {unknown}")
+    p.features = {**(p.features or {}), "eye_exclusions": {k: sorted(set(v)) for k, v in body.exclusions.items() if v}}
+    db.commit()
+    try:
+        rep = build_eye_model(profile_id, user_id=user.id)
+    except ConsentError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    db.refresh(p)
+    return _eye_out(db, p, user, rep)
 
 
 @router.delete("/age-profiles/{profile_id}", status_code=204)

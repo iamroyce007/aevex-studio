@@ -1,16 +1,24 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Hls from "hls.js";
 import { useEffect, useRef, useState } from "react";
 import { type Analysis, api, type Mark, previewFrame } from "@/lib/api";
-import { useEditor } from "@/lib/store";
+import { modulesOf, useEditor } from "@/lib/store";
 import { STROKE_COLOR } from "./BrushBar";
+import type { RenderState } from "./useRender";
 
-/** Centre viewer: server-rendered frame, client-side compare/side-by-side, brush painting and overlays. */
-export interface Playback { originalUrl: string | null; url: string | null; fresh: boolean; rendering: boolean; progress: number; error: string | null; render: () => void }
+interface FaceBox { track_index: number; bbox: [number, number, number, number] }
+const timecode = (t: number) => `${String(Math.floor(t / 60)).padStart(2, "0")}:${(t % 60).toFixed(1).padStart(4, "0")}`;
 
-export default function Viewport({ projectId, analysis, iodFrac, playback }: { projectId: string; analysis: Analysis; iodFrac: number; playback: Playback }) {
-  const { doc, frame, view, tool, peek, overlays, brush, addMask, playing, setPlaying, setFrame } = useEditor();
+/** Centre viewer: server-rendered frame, client-side compare/side-by-side, brush painting and overlays;
+ *  playback of the render (live while it runs, up to the frame rendered so far) against the original. */
+export default function Viewport({ projectId, analysis, iodFrac, render, originalUrl }: {
+  projectId: string; analysis: Analysis; iodFrac: number; render: RenderState; originalUrl: string | null;
+}) {
+  const { doc, frame, view, tool, peek, overlays, brush, addMask, playing, setPlaying, setFrame, scope, setScope, addPerson, setPersonEdit } = useEditor();
+  const [edgeNote, setEdgeNote] = useState<string | null>(null);
+  useEffect(() => { if (!render.running) setEdgeNote(null); }, [render.running]);
   const mode = view === "split" ? "compare" : view;
   const paired = mode === "compare" || mode === "side" || peek;
   const [img, setImg] = useState<string | null>(null);
@@ -69,12 +77,34 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
     return () => ro.disconnect();
   }, [img, mode, playing]);
 
-  // ---- playback: the edited preview render ("after") and the original proxy ("before"), kept in sync
+  // ---- playback: the render ("after") and the original proxy ("before"), kept in sync. While a render runs,
+  // its live stream plays up to the frame rendered so far; otherwise the last finished render plays.
   const afterRef = useRef<HTMLVideoElement>(null);
   const beforeRef = useRef<HTMLVideoElement>(null);
-  const editedUrl = playback.url && playback.fresh ? playback.url : null;
-  const afterSrc = mode === "before" ? playback.originalUrl : editedUrl ?? playback.originalUrl;
+  const liveUrl = render.running ? render.liveUrl : null;
+  const editedUrl = liveUrl ?? render.playUrl;
+  const afterSrc = mode === "before" ? originalUrl : editedUrl ?? originalUrl;
+  const isHls = !!afterSrc && afterSrc.includes(".m3u8");
   const showBeforeVideo = !!editedUrl && (mode === "compare" || mode === "side");
+  const duration = analysis.frame_times[analysis.frame_count - 1] ?? 0;
+  const renderedTime = render.renderedFrac * duration;
+  const hlsRef = useRef<Hls | null>(null);
+  /** End of what the live stream holds so far (seconds), or null while its playlist is still loading. */
+  const liveEdge = () => {
+    const details = hlsRef.current?.levels?.[0]?.details;
+    return details ? details.edge : null;
+  };
+  useEffect(() => {  // hls.js feeds the live stream; native HLS only where hls.js cannot run (iOS)
+    const el = afterRef.current;
+    if (!playing || !el || !isHls || !afterSrc) return;
+    const t0 = analysis.frame_times[useEditor.getState().frame] ?? 0;
+    if (!Hls.isSupported()) { el.src = afterSrc; return; }
+    const hls = new Hls({ startPosition: t0, maxBufferLength: 20, liveDurationInfinity: false });
+    hlsRef.current = hls;
+    hls.loadSource(afterSrc);
+    hls.attachMedia(el);
+    return () => { hls.destroy(); hlsRef.current = null; el.removeAttribute("src"); el.load(); };
+  }, [playing, isHls, afterSrc, analysis.frame_times]);
   useEffect(() => {
     const master = afterRef.current;
     const slave = showBeforeVideo ? beforeRef.current : null;
@@ -84,10 +114,25 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
       return;
     }
     const t0 = analysis.frame_times[useEditor.getState().frame] ?? 0;
-    master.currentTime = t0;
+    if (liveUrl && mode !== "before" && t0 > renderedTime - 2.5) {
+      setEdgeNote(`Not rendered yet: the render has reached ${timecode(renderedTime)}. Move the playhead back or wait.`);
+      setPlaying(false);
+      return;
+    }
+    setEdgeNote(null);
+    if (!isHls) master.currentTime = t0;
     if (slave) slave.currentTime = t0;
-    master.play().catch(() => setPlaying(false));
+    const tryPlay = () => { if (master.paused) master.play().catch(() => {}); };  // the live stream attaches asynchronously
+    tryPlay();
+    master.addEventListener("canplay", tryPlay);
     slave?.play().catch(() => {});
+    const waiting = () => {  // the live stream ran out: we are at the rendered point (not just loading)
+      const edge = liveUrl ? liveEdge() : null;
+      if (edge === null || master.currentTime < edge - 0.5) return;
+      setEdgeNote(`Played up to the rendered point (${timecode(master.currentTime)}). Rendering continues; press play again later.`);
+      setPlaying(false);
+    };
+    master.addEventListener("waiting", waiting);
     let raf = 0;
     let last = 0;
     const times = analysis.frame_times;
@@ -105,12 +150,27 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
     raf = requestAnimationFrame(tick);
     const end = () => setPlaying(false);
     master.addEventListener("ended", end);
-    return () => { cancelAnimationFrame(raf); master.removeEventListener("ended", end); master.pause(); slave?.pause(); };
-  }, [playing, afterSrc, showBeforeVideo, analysis.frame_times, setFrame, setPlaying]);
+    return () => {
+      cancelAnimationFrame(raf); master.removeEventListener("ended", end); master.removeEventListener("waiting", waiting);
+      master.removeEventListener("canplay", tryPlay);
+      master.pause(); slave?.pause();
+    };
+  }, [playing, afterSrc, isHls, liveUrl, mode, showBeforeVideo, analysis.frame_times, setFrame, setPlaying]);
+
+  // ---- who is who: name tags on the faces of this frame; click one to edit that person
+  const faces = useQuery({
+    queryKey: ["faces", projectId, frame], enabled: overlays.faces && !playing && !!doc.people?.length,
+    queryFn: () => api<{ faces: FaceBox[] }>(`/projects/${projectId}/analysis/frames/${frame}`), staleTime: Infinity,
+  });
+  const tags = (faces.data?.faces ?? []).flatMap((f) => {
+    if (doc.discarded?.includes(f.track_index)) return [];
+    const person = doc.people?.find((p) => p.tracks.includes(f.track_index));
+    return [{ ...f, person }];
+  });
 
   const marks = useQuery({ queryKey: ["marks", projectId, frame], enabled: overlays.marks,
                            queryFn: () => api<Mark[]>(`/projects/${projectId}/marks?frame=${frame}`) });
-  const strokes = (doc.modules.brush?.masks ?? []).filter((s) => s.frame === frame);
+  const strokes = (modulesOf(doc, scope).brush?.masks ?? []).filter((s) => s.frame === frame);
   const pxPerIod = iodFrac * boxW;  // on-screen pixels per inter-ocular distance
   const brushPx = Math.max(brush.size * pxPerIod, 2);
   const painting = tool === "brush";
@@ -139,11 +199,11 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
         mode === "side" && showBeforeVideo ? (
           <>
             <figure className="relative h-full flex-1 min-w-0 flex items-center justify-center">
-              <video ref={beforeRef} src={playback.originalUrl ?? undefined} muted playsInline className="max-w-full max-h-full" />
+              <video ref={beforeRef} src={originalUrl ?? undefined} muted playsInline className="max-w-full max-h-full" />
               <figcaption className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80">Before</figcaption>
             </figure>
             <figure className="relative h-full flex-1 min-w-0 flex items-center justify-center">
-              <video ref={afterRef} src={afterSrc} playsInline className="max-w-full max-h-full" />
+              <video ref={afterRef} src={isHls ? undefined : afterSrc ?? undefined} playsInline className="max-w-full max-h-full" />
               <figcaption className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80">After</figcaption>
             </figure>
           </>
@@ -152,10 +212,10 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
                onPointerDown={(e) => { if (mode === "compare" && showBeforeVideo) { (e.currentTarget as Element).setPointerCapture(e.pointerId); setDragging(true); setSplitX(norm(e.clientX, e.clientY)[0]); } }}
                onPointerMove={(e) => { if (dragging) setSplitX(norm(e.clientX, e.clientY)[0]); }}
                onPointerUp={() => setDragging(false)} onPointerCancel={() => setDragging(false)} onLostPointerCapture={() => setDragging(false)}>
-            <video ref={afterRef} src={afterSrc} playsInline className="absolute inset-0 w-full h-full object-contain" />
+            <video ref={afterRef} src={isHls ? undefined : afterSrc ?? undefined} playsInline className="absolute inset-0 w-full h-full object-contain" />
             {showBeforeVideo && mode === "compare" && (
               <>
-                <video ref={beforeRef} src={playback.originalUrl ?? undefined} muted playsInline className="absolute inset-0 w-full h-full object-contain"
+                <video ref={beforeRef} src={originalUrl ?? undefined} muted playsInline className="absolute inset-0 w-full h-full object-contain"
                        style={{ clipPath: `inset(0 ${(1 - splitX) * 100}% 0 0)` }} />
                 <div className="absolute top-0 bottom-0 w-px bg-white pointer-events-none" style={{ left: `${splitX * 100}%` }} />
                 <span className="absolute top-2 left-2 text-[11px] px-1.5 py-0.5 rounded bg-ink/80 pointer-events-none">Before</span>
@@ -221,6 +281,26 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
               </g>
             ))}
           </svg>
+          {!painting && overlays.faces && tags.map((f) => {
+            const [x0, y0, x1] = f.bbox;
+            const on = !!f.person && scope === f.person.id;
+            return (
+              <div key={f.track_index}>
+                {on && <div className="absolute border border-accent/70 rounded pointer-events-none"
+                            style={{ left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(f.bbox[3] - y0) * 100}%` }} />}
+                <button onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => {
+                          if (f.person) { if (!f.person.edit) setPersonEdit(f.person.id, true); setScope(f.person.id); }
+                          else setScope(addPerson([f.track_index]));
+                        }}
+                        title={f.person ? `Edit ${f.person.name} only` : "Edit this face as a new person"}
+                        className={`absolute -translate-y-full mb-0.5 px-1.5 py-0.5 rounded text-[11px] whitespace-nowrap shadow ${on ? "bg-accent text-ink" : f.person?.edit ? "bg-ink/85 text-text ring-1 ring-accent/60" : "bg-ink/70 text-mute"}`}
+                        style={{ left: `${x0 * 100}%`, top: `calc(${y0 * 100}% - 4px)` }}>
+                  {f.person ? f.person.name : "+ Edit this face"}
+                </button>
+              </div>
+            );
+          })}
           {painting && cursor && (
             <div className="absolute rounded-full border border-white/90 pointer-events-none" style={{
               left: `${cursor[0] * 100}%`, top: `${cursor[1] * 100}%`, width: 2 * brushPx, height: 2 * brushPx, transform: "translate(-50%, -50%)",
@@ -232,19 +312,17 @@ export default function Viewport({ projectId, analysis, iodFrac, playback }: { p
         <span>{busy ? "Rendering preview…" : notes ? `Applied: ${notes.replaceAll(",", ", ")}` : ""}</span>
         {painting && <span>Paint on the face · [ ] size · E eraser · ⌘Z undo</span>}
       </div>
-      {(playing || playback.rendering) && mode !== "before" && !editedUrl && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-md bg-panel/95 border border-line px-3 py-2 text-[12px] shadow">
-          {playback.rendering ? (
-            <span className="num">Rendering a preview of your edits… {Math.round(playback.progress * 100)}%</span>
-          ) : (
-            <>
-              <span>{playback.url ? "Your edits changed since the last preview. Playing the original." : "Playing the original. Render a preview to play your edits."}</span>
-              <button onClick={playback.render} className="px-2.5 py-1 rounded bg-accent text-ink font-medium">Render preview</button>
-            </>
-          )}
-        </div>
-      )}
-      {playback.error && <div className="absolute top-14 left-3 right-3 text-xs text-bad bg-ink/90 p-2 rounded">{playback.error}</div>}
+      {(() => {
+        const msg = edgeNote ?? (!playing || mode === "before" ? null
+          : liveUrl ? (render.liveFresh ? `Playing the render as it is made: ${Math.round(render.renderedFrac * 100)}% rendered so far.`
+                                       : "Playing the running render, which started before your latest edits.")
+          : !editedUrl ? "Playing the original. Press Render to see your edits in motion."
+          : !render.fresh ? "Playing the last render. Your edits changed since; press Render to update it." : null);
+        return msg && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 max-w-[90%] rounded-md bg-panel/95 border border-line px-3 py-1.5 text-[12px] shadow num" role="status">{msg}</div>
+        );
+      })()}
+      {render.error && <div className="absolute top-14 left-3 right-3 text-xs text-bad bg-ink/90 p-2 rounded">{render.error}</div>}
       {err && <div className="absolute top-3 left-3 right-3 text-xs text-bad bg-ink/90 p-2 rounded">{err}</div>}
     </div>
   );

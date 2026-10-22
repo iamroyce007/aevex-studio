@@ -1,85 +1,53 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { abs, api, type Asset, type Job } from "@/lib/api";
-import { useEditor } from "@/lib/store";
+import { useQuery } from "@tanstack/react-query";
+import { Download } from "lucide-react";
+import type { RenderState } from "@/components/editor/useRender";
+import { abs, api, type Asset } from "@/lib/api";
 
 const PRESETS = [["mp4_h264", "MP4 · H.264"], ["mp4_h265", "MP4 · H.265"], ["webm_vp9", "WebM · VP9"], ["mov_prores", "MOV · ProRes"]];
+const QUALITY = [["standard", "Standard"], ["high", "High"], ["master", "Master (largest files)"]];
 
-function JobRow({ id }: { id: string }) {
-  const job = useQuery({
-    queryKey: ["job", id], queryFn: () => api<Job>(`/jobs/${id}`),
-    refetchInterval: (q) => (q.state.data && ["succeeded", "failed", "cancelled"].includes(q.state.data.status) ? false : 1000),
-  });
-  const j = job.data;
-  if (!j) return null;
-  const done = j.status === "succeeded";
-  return (
-    <div className="text-xs py-1.5">
-      <div className="flex justify-between">
-        <span>{j.kind === "render" && j.result?.frames === undefined ? "render" : j.kind}</span>
-        <span className={done ? "text-ok" : j.status === "failed" ? "text-bad" : "text-mute"}>{j.status} {j.status === "running" && `${Math.round(j.progress * 100)}%`}</span>
-      </div>
-      {j.status === "running" && <div className="h-1 bg-line rounded mt-1"><div className="h-full bg-accent rounded" style={{ width: `${j.progress * 100}%` }} /></div>}
-      {j.error && <div className="text-bad mt-1 break-words">{j.error.slice(0, 300)}</div>}
-      {done && j.result?.notes?.length > 0 && <div className="text-mute mt-1">{j.result.notes.join(" · ").slice(0, 300)}</div>}
-    </div>
-  );
-}
-
-export default function RenderPanel({ projectId, onSave }: { projectId: string; onSave: () => Promise<void> }) {
-  const qc = useQueryClient();
-  const doc = useEditor((s) => s.doc);
-  const [preset, setPreset] = useState("mp4_h264");
-  const [jobs, setJobs] = useState<string[]>([]);
-  const [err, setErr] = useState<string | null>(null);
+/** Settings the Render button uses, and the finished renders to download. */
+export default function RenderPanel({ projectId, render }: { projectId: string; render: RenderState }) {
   const outputs = useQuery({
-    queryKey: ["outputs", projectId],
-    queryFn: async () => [...await api<Asset[]>(`/projects/${projectId}/assets?kind=output`), ...await api<Asset[]>(`/projects/${projectId}/assets?kind=preview`)]
-      .sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    refetchInterval: 4000,
+    queryKey: ["outputs", projectId, "list"],
+    queryFn: async () => (await api<Asset[]>(`/projects/${projectId}/assets?kind=output`)).sort((a, b) => b.created_at.localeCompare(a.created_at)),
+    refetchInterval: render.running ? 5000 : false,
   });
-
-  async function render(preview: boolean) {
-    setErr(null);
-    try {
-      await onSave();
-      const j = await api<Job>(`/projects/${projectId}/renders`, {
-        method: "POST", body: JSON.stringify({ preview, document: doc, options: { preset, quality: preview ? "draft" : "high", ai_disclosure: true } }),
-      });
-      setJobs((x) => [j.id, ...x]);
-      qc.invalidateQueries({ queryKey: ["outputs", projectId] });
-    } catch (e) {
-      setErr(String((e as Error).message));
-    }
-  }
-
+  const field = "w-full rounded bg-panel-2 border border-line text-[12px] p-1.5";
   return (
-    <div className="p-3 space-y-3">
-      <div className="text-[11px] text-mute">Render & export</div>
-      <select value={preset} onChange={(e) => setPreset(e.target.value)} className="w-full rounded bg-panel-2 border border-line text-xs p-1.5">
-        {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-      </select>
-      <div className="flex gap-2">
-        <button onClick={() => render(true)} className="flex-1 rounded bg-panel-2 border border-line hover:border-accent text-xs py-2">Quick preview render</button>
-        <button onClick={() => render(false)} className="flex-1 rounded bg-accent text-ink font-medium text-xs py-2">Render full quality</button>
+    <div className="p-3 space-y-3 border-b border-line">
+      <div className="text-[13px] font-medium">Render settings</div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[11px] text-mute space-y-1">Format
+          <select value={render.settings.preset} onChange={(e) => render.setSettings({ preset: e.target.value })} className={field}>
+            {PRESETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label className="text-[11px] text-mute space-y-1">Quality
+          <select value={render.settings.quality} onChange={(e) => render.setSettings({ quality: e.target.value })} className={field}>
+            {QUALITY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
       </div>
-      <div className="text-[11px] text-mute">Original audio is kept (voice edits replace only detected speech).</div>
-      {err && <div className="text-xs text-bad break-words">{err}</div>}
-      <div>{jobs.map((id) => <JobRow key={id} id={id} />)}</div>
+      <div className="text-[11px] text-mute leading-snug">
+        Render (top right, or R) makes the full-resolution video with these settings. While it runs you can play what is
+        rendered so far. Original audio is kept; voice edits replace only detected speech. Files are labelled as AI-modified.
+      </div>
       {outputs.data && outputs.data.length > 0 && (
-        <div className="space-y-2">
-          <div className="text-[11px] text-mute">Results</div>
-          {outputs.data.slice(0, 4).map((a) => (
-            <div key={a.id} className="rounded border border-line overflow-hidden">
-              <video src={abs(a.url)} controls className="w-full bg-black" preload="metadata" />
-              <div className="flex justify-between items-center px-2 py-1 text-[11px] text-mute">
-                <span>{a.kind} · {(a.size_bytes / 1e6).toFixed(1)} MB</span>
-                {a.download_url && <a className="text-accent" href={abs(a.download_url)}>download</a>}
-              </div>
-            </div>
-          ))}
+        <div>
+          <div className="text-[12px] font-medium mb-1">Finished renders</div>
+          <ul className="space-y-1">
+            {outputs.data.slice(0, 6).map((a) => (
+              <li key={a.id} className="flex items-center gap-2 text-[12px]">
+                <span className="flex-1 truncate">{a.filename}</span>
+                <span className="text-mute num">{new Date(/[zZ]|[+-]\d\d:\d\d$/.test(a.created_at) ? a.created_at : `${a.created_at}Z`).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="text-mute num">{(a.size_bytes / 1e6).toFixed(1)} MB</span>
+                {a.download_url && <a href={abs(a.download_url)} className="p-1 text-mute hover:text-text" aria-label={`Download ${a.filename}`}><Download size={14} /></a>}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>

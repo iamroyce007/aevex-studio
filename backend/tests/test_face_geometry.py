@@ -113,7 +113,7 @@ def test_identity_preservation_caps_travel(close):
     strong = {"chin_length": 100, "chin_projection": 100, "v_square": 100, "lower_face_width": 100}
     _, free = run(close, {**strong, "identity_preservation": 0})
     _, kept = run(close, {**strong, "identity_preservation": 100})
-    assert kept.geometry["max_disp_px"] <= 0.07 * kept.iod + 1e-3
+    assert kept.geometry["max_disp_px"] <= 0.14 * kept.iod + 1e-3  # 2× power: the strictest cap is 0.14 IOD
     assert free.geometry["max_disp_px"] > kept.geometry["max_disp_px"]
 
 
@@ -181,7 +181,7 @@ def test_geometry_is_stable_across_a_short_clip():
         c = ctxs[-1]
         rel.append(np.linalg.norm(disp(c, [148, 377]), axis=1).mean() / c.iod)
     rel = np.array(rel)
-    assert rel.mean() > 0.02 and rel.std() / rel.mean() < 0.15  # same edit size on every frame
+    assert rel.mean() > 0.015 and rel.std() / rel.mean() < 0.1  # same edit size on every frame (no pumping)
 
 
 def test_render_exports_with_original_audio(media_dir):

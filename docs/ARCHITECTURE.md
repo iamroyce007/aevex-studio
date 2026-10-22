@@ -171,6 +171,10 @@ A versioned JSON document per project (Pydantic `EditDocument`), never applied d
   coordinates (canonical-mesh triangle + barycentric weights; face-local affine coordinates outside
   the mesh) so they propagate automatically with tracking. Per-frame correction keyframes fix
   tracking failures.
+* **People** — `people` groups face tracks into persons (suggested from SFace embeddings, never
+  merging tracks seen in the same frame), each edited or not, optionally with its own `modules`;
+  `discarded` lists tracks to ignore. `targets.track_ids` is derived from it. `EditDocument.for_track`
+  gives each face its person's edits (whole-clip modules such as temporal and voice stay shared).
 * **Feature-level edits** — detected skin marks (moles, warts, freckles, birthmarks, skin tags,
   spots, scars) have persistent IDs, mesh anchors, size/colour descriptors and an
   `identity_defining` flag; each gets its own mode/amount and an optional *protect* mask that all
@@ -191,7 +195,16 @@ Every node implements `Node.apply(ctx)`; nodes declare the masks they need, so t
 each mask once per frame. The protect mask (feature *preserve*) is applied when compositing every
 appearance node. Edits only ever touch masked ROIs — there is no global blur anywhere.
 
-### 5.3 Temporal consistency
+### 5.3 Renders and live playback
+Each project has one render at a time: a new request cancels a running one.
+- **Live stream:** the encoder writes the final file and, as a second output of the same ffmpeg
+  process, an HLS stream (H.264, ≤ 1280 px, 1 s fMP4 segments) into `scratch/live/<job>/`.
+  `GET /api/live/<job>/<user>/<exp>/<sig>/…` serves it with a per-job signed path. The editor plays
+  it with hls.js up to the frame rendered so far, synced with the original.
+- **When finished:** the stream is remuxed into a playable MP4, kept beside the download.
+- **After a restart:** jobs from a previous process are recorded as interrupted (thread backend).
+
+### 5.4 Temporal consistency
 * Landmarks: optical-flow (pyramidal LK) prediction fused with detections + One-Euro filtering;
   eyelid/mouth landmarks use more responsive settings so blinks and speech are preserved.
 * Pose: One-Euro on translation, filtered quaternion for rotation.
@@ -245,13 +258,23 @@ upload (photos / videos / voice) ─► consent check ─► encrypted storage �
   muxed with the processed video.
 
 ## 8. CGI accessories
-Procedural built-ins (prescription glasses, sunglasses, cap, hat, beanie) are generated as GLB
-with fitting metadata; custom GLB/glTF can be imported. Accessories are fitted in canonical face
-space (cm), posed per frame by the smoothed head pose, rendered by a Numba software rasteriser
-(GGX shading, frame-derived environment reflections, light direction estimated from facial
-shading, shadow map onto the face mesh), occluded by a head proxy + face mesh depth and hair
-mask, and composited with supersampled antialiasing. An optional Blender adapter is planned for
-offline high-quality passes.
+**Models.** Built-ins are generated procedurally in canonical face space (cm): two glasses, two
+sunglasses, cap, fedora and beanie. Each triangle carries a part label (frame, lens, temple, hat,
+brim). Imported GLB, glTF, OBJ and STL models are scaled and placed by category.
+
+**Rendering, per face and frame** (`aevex/ml/cgi/`):
+- **Pose and lock:** the solvePnP head pose projects the model in perspective. A 2D similarity,
+  fitted from the projected canonical eyes (and forehead for hats) to the tracked landmarks, locks it
+  to the real face. Only sub-pixel jitter is smoothed.
+- **Rasterising:** OpenCV, far to near, 2× supersampled.
+- **Occlusion:** a face-mesh depth buffer, a head ellipsoid inside the temple line, and the hair
+  mask for temples.
+- **Shading:** Blinn–Phong in linear light. The light side comes from the face's own shading and the
+  exposure from the whites of the eyes.
+- **Lenses:** tint, Fresnel-weighted mirrored-scene reflection and highlights.
+- **Shadow:** an offset, blurred contact shadow on the skin.
+
+Accessories are part of the edit document and can be limited to one person.
 
 ## 9. Security, consent and provenance
 * Users, API tokens, project members and character members with roles (owner/editor/viewer).

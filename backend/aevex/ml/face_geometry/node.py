@@ -37,7 +37,7 @@ ZYGO_LAT = {"R": [116, 123, 137, 227, 34, 147], "L": [345, 352, 366, 447, 264, 3
 ZYGO_MID = {"R": [50, 101, 118, 100, 36], "L": [280, 330, 347, 329, 266]}
 APEX = {"R": [116, 117, 118, 101, 100, 50, 123], "L": [345, 346, 347, 330, 329, 280, 352]}
 SUBMALAR = {"R": [123, 147, 213, 192, 187, 50], "L": [352, 376, 433, 416, 411, 280]}
-GAIN = 1.25  # the deformation solver's rest term passes ~55-75 % of a control's displacement
+GAIN = 2.5  # 2× power; the deformation solver's rest term passes ~55-75 % of a control's displacement
 RADIUS = 1.45  # influence radii scale: wide enough that every single control stays fold-free at ±100
 SHAPE_KEYS = ("chin_width", "chin_length", "chin_projection", "chin_roundness", "chin_taper", "chin_symmetry",
               "chin_jaw_transition", "lower_face_width", "v_square", "cheekbone_width", "cheekbone_height",
@@ -67,7 +67,7 @@ def _canonical() -> np.ndarray:
     return M.canonical_mesh().vertices.astype(np.float64) * FLIP  # image-aligned axes: x right, y down, z away
 
 
-def face_transform(ctx: FaceContext, smoothing: float = 0.0) -> tuple[float, np.ndarray]:
+def face_transform(ctx: FaceContext, smoothing: float = 0.0, key: str = "face_geometry_pose") -> tuple[float, np.ndarray]:
     """(scale px/cm, rotation) of the canonical mesh fitted to this frame's 3D landmarks (rigid points)."""
     src = _canonical()[M.RIGID]
     dst = ctx.face.landmarks[M.RIGID, :3].astype(np.float64)
@@ -81,7 +81,7 @@ def face_transform(ctx: FaceContext, smoothing: float = 0.0) -> tuple[float, np.
     s = float((sig * [1.0, 1.0, d]).sum() / max((a ** 2).sum(), 1e-9))
     state = ctx.extras.get("temporal")
     if state is not None and smoothing > 0:
-        key = ("face_geometry_pose", ctx.face.track)
+        key = (key, ctx.face.track)
         prev = state.get(key)
         if prev is not None:
             k = 0.85 * smoothing
@@ -183,7 +183,7 @@ def geometry(ctx: FaceContext, p: dict) -> None:
     moves += _symmetry(ctx, s, r, [ZYGO_LAT, CHEEK, BUCCAL], _num(p, "cheek_symmetry"))
     plan = plan_for(ctx)
     iod = ctx.iod
-    cap = (0.16 - 0.09 * _num(p, "identity_preservation")) * iod
+    cap = (0.32 - 0.18 * _num(p, "identity_preservation")) * iod
     for ids, d_can, radius in moves:
         # canonical cm (image-aligned axes) → image pixels through the fitted rotation and scale
         d = (s * np.asarray(d_can) @ r.T)[:, :2] * strength
@@ -205,8 +205,8 @@ def geometry(ctx: FaceContext, p: dict) -> None:
                 notes.append(msg)
     plan.pin(ctx.lm[M.LIPS_OUTER], 0.05 * iod)
     plan.pin(ctx.lm[[1, 4, M.R_ALAR, M.L_ALAR, 98, 327]], 0.05 * iod)
-    hair = ctx.mask("hair")
-    if hair.any():  # hair in front of the face stays where it is
+    hair = ctx.mask("face_occluders")
+    if hair.any():  # hair in front of the face stays where it is (beards move with the face)
         ctx.extras.setdefault("geometry_occluders", []).append(hair)
 
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { Eraser, ShieldCheck, Trash2 } from "lucide-react";
-import { BRUSH_EFFECTS, type BrushEffect, useEditor } from "@/lib/store";
+import { BRUSH_EFFECTS, type BrushEffect, modulesOf, useEditor } from "@/lib/store";
 
 const LABEL: Record<BrushEffect, string> = {
   smooth: "Smooth", wrinkles: "Erase wrinkles", heal: "Heal / remove", lighten: "Lighten", darken: "Darken", warm: "Warm", cool: "Cool",
@@ -11,8 +11,9 @@ const LABEL: Record<BrushEffect, string> = {
 export const STROKE_COLOR: Record<string, string> = { protect: "#d6b04c", erase: "#e0574f", subtract: "#e0574f" };
 
 export default function BrushBar() {
-  const { brush, setBrush, frame, doc, removeMask, clearMasks } = useEditor();
-  const strokes = doc.modules.brush?.masks ?? [];
+  const { brush, setBrush, frame, removeMask, clearMasks } = useEditor();
+  const mods = useEditor((s) => modulesOf(s.doc, s.scope));
+  const strokes = mods.brush?.masks ?? [];
   const here = strokes.filter((s) => s.frame === frame);
   return (
     <div className="shrink-0 border-b border-line bg-panel px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-2">

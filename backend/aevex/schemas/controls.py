@@ -227,6 +227,18 @@ MODULES: list[Module] = [
         S("temporal_stabilization", "Temporal stabilization", "temporal.stabilizer", "Advanced", default=70),
     ], "Shape (warp) and volume (light/shadow) edits on the tracked 3D-aware mesh. Eyes, lips and nose are pinned.",
        sided=True),
+    Module("cheek_contour", "Cheek Contouring", "geometry", [
+        B("cheek_fat", "Overall cheek fat", "geometry.cheek_contour", "Fullness", help="Negative reduces fullness; the cheekbones stay."),
+        B("buccal", "Buccal fullness", "geometry.cheek_contour", "Fullness", help="Between the cheekbone and the jaw."),
+        B("midface", "Midface fullness", "geometry.cheek_contour", "Fullness"),
+        B("lower_cheek", "Lower-cheek fullness", "geometry.cheek_contour", "Fullness"),
+        B("puffiness", "Facial puffiness", "geometry.cheek_contour", "Fullness"),
+        S("cheekbone_definition", "Cheekbone definition", "geometry.cheek_contour", "Definition"),
+        S("jawline_definition", "Jawline definition", "geometry.cheek_contour", "Definition"),
+        S("naturalness", "Naturalness", "geometry.cheek_contour", "Advanced", default=60,
+          help="Higher values soften strong settings and cap how far any point moves."),
+    ], "Cheek fat and puffiness, buccal/midface/lower-cheek fullness, cheekbone and jawline definition. "
+       "An appearance approximation from landmarks, not a fat measurement.", sided=True),
     Module("reference", "Reference De-Aging", "reference", [
         Control("age_profile", "Reference age profile", "profile", default="", feature="reference.deaging", keyframable=False),
         Control("secondary_profile", "Blend with profile", "profile", default="", feature="reference.deaging", keyframable=False),

@@ -39,7 +39,28 @@ def lab2bgr(lab: np.ndarray) -> np.ndarray:
 def gauss(x: np.ndarray, sigma: float) -> np.ndarray:
     if sigma <= 0.3:
         return x
-    return cv2.GaussianBlur(x, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
+    h, w = x.shape[:2]
+    k = min(int(sigma // 5), 6)
+    if k < 2 or min(h, w) < 8 * k:
+        return cv2.GaussianBlur(x, (0, 0), sigma, borderType=cv2.BORDER_REFLECT)
+    # wide blur: blur a k× smaller copy and scale back. Area downsampling (box, var (k²−1)/12) and linear
+    # upsampling (triangle, var ≈ k²/6) are part of the kernel, so the small blur makes up the rest.
+    small = cv2.resize(x, (max(w // k, 1), max(h // k, 1)), interpolation=cv2.INTER_AREA)
+    rest = max(sigma * sigma - (k * k - 1) / 12.0 - k * k / 6.0, 0.25 * k * k)
+    small = cv2.GaussianBlur(small, (0, 0), float(np.sqrt(rest)) / k, borderType=cv2.BORDER_REFLECT)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def fill_masked(img: np.ndarray, mask: np.ndarray, sigma: float) -> np.ndarray:
+    """Replace masked pixels by their unmasked surroundings (normalised convolution); others unchanged."""
+    m = np.clip(mask, 0, 1).astype(np.float32)
+    w = 1 - m
+    if img.ndim == 3:
+        w3 = w[..., None]
+        fill = gauss(img * w3, sigma) / np.maximum(gauss(w, sigma), 1e-3)[..., None]
+        return img * w3 + fill * m[..., None]
+    fill = gauss(img * w, sigma) / np.maximum(gauss(w, sigma), 1e-3)
+    return img * w + fill * m
 
 
 def box(x: np.ndarray, r: int) -> np.ndarray:

@@ -4,7 +4,7 @@ import { ChevronFirst, ChevronLast, Pause, Play, StepBack, StepForward } from "l
 import { useMemo } from "react";
 import type { Analysis } from "@/lib/api";
 import { keyFrames } from "@/lib/keyframes";
-import { useEditor } from "@/lib/store";
+import { modulesOf, useEditor } from "@/lib/store";
 
 function timecode(t: number) {
   const m = Math.floor(t / 60);
@@ -12,13 +12,20 @@ function timecode(t: number) {
   return `${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
 }
 
-export default function Timeline({ analysis, onRender, renderState }: { analysis: Analysis; onRender: () => void; renderState: string }) {
-  const { frame, setFrame: rawSetFrame, doc, playing, setPlaying } = useEditor();
+export default function Timeline({ analysis, rendering, renderedFrac }: { analysis: Analysis; rendering: boolean; renderedFrac: number }) {
+  const { frame, setFrame: rawSetFrame, doc, playing, setPlaying, scope } = useEditor();
   const setFrame = (f: number) => { if (playing) setPlaying(false); rawSetFrame(f); };
   const n = Math.max(analysis.frame_count - 1, 1);
-  const keys = useMemo(() => keyFrames(doc as never), [doc]);
-  const strokeFrames = useMemo(() => [...new Set((doc.modules.brush?.masks ?? []).map((s) => s.frame))], [doc]);
+  const mods = useEditor((s) => modulesOf(s.doc, s.scope));
+  const keys = useMemo(() => keyFrames({ ...doc, modules: mods } as never), [doc, mods]);
+  const strokeFrames = useMemo(() => [...new Set((mods.brush?.masks ?? []).map((s) => s.frame))], [mods]);
   const cuts = analysis.scene_cuts ?? [];
+  const person = scope === "all" ? undefined : doc.people?.find((p) => p.id === scope);
+  const onScreen = useMemo(() => {  // where the selected person is visible
+    if (!person) return [];
+    const mine = new Set(person.tracks);
+    return analysis.tracks.filter((t) => mine.has(t.track_index)).flatMap((t) => t.presence_ranges ?? [[t.first_frame, t.last_frame]]);
+  }, [person, analysis.tracks]);
   const pct = (f: number) => `${(f / n) * 100}%`;
   const prevKey = [...keys].reverse().find((k) => k < frame);
   const nextKey = keys.find((k) => k > frame);
@@ -36,10 +43,9 @@ export default function Timeline({ analysis, onRender, renderState }: { analysis
         <button className={btn} onClick={() => setFrame(nextKey ?? n)} title="Next keyframe" aria-label="Next keyframe"><ChevronLast size={15} /></button>
         <span className="num ml-2 text-[13px]">{timecode(analysis.frame_times[frame] ?? 0)}</span>
         <span className="num ml-2 text-[11px] text-mute hidden md:inline">frame {frame} of {analysis.frame_count}</span>
-        <button onClick={onRender} className="ml-3 px-2 py-1 rounded bg-panel-2 text-[11px] text-mute hover:text-text shrink-0" title="Render a playable preview of your edits">
-          {renderState}
-        </button>
         <span className="ml-auto text-[11px] text-mute hidden xl:flex items-center gap-3">
+          {person && <span className="flex items-center gap-1"><i className="inline-block w-3 h-1.5 bg-accent/40" /> {person.name} on screen</span>}
+          {rendering && <span className="flex items-center gap-1"><i className="inline-block w-3 h-0.5 bg-ok" /> rendered</span>}
           <span className="flex items-center gap-1"><i className="inline-block w-1.5 h-3 bg-line" /> shot cut</span>
           <span className="flex items-center gap-1"><i className="text-accent not-italic">◆</i> keyframe</span>
           <span className="flex items-center gap-1"><i className="inline-block w-1.5 h-1.5 rounded-full bg-text" /> brush stroke</span>
@@ -54,6 +60,10 @@ export default function Timeline({ analysis, onRender, renderState }: { analysis
              el.onpointermove = (ev) => seek(ev.clientX);
              el.onpointerup = () => { el.onpointermove = null; };
            }}>
+        {onScreen.map(([a, b]) => (
+          <span key={`p${a}`} className="absolute bottom-0 h-1.5 bg-accent/40 pointer-events-none" style={{ left: pct(a), width: `max(${((b - a + 1) / n) * 100}%, 1px)` }} />
+        ))}
+        {rendering && <span className="absolute top-0 left-0 h-0.5 bg-ok pointer-events-none transition-[width] duration-700" style={{ width: `${renderedFrac * 100}%` }} />}
         {cuts.map((c) => <span key={`c${c}`} className="absolute top-0 bottom-0 w-px bg-line" style={{ left: pct(c) }} />)}
         {strokeFrames.map((f) => <span key={`s${f}`} className="absolute bottom-1.5 w-1.5 h-1.5 -translate-x-1/2 rounded-full bg-text" style={{ left: pct(f) }} />)}
         {keys.map((k) => (

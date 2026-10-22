@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Badge, btn, btnPrimary, ErrorText, input, Section } from "@/components/ui";
 import { API, api, type Job } from "@/lib/api";
+import EyeEvidence from "./EyeEvidence";
 
 interface Profile { id: string; label: string; age_group: string | null; approx_age: number | null; age_source: string; status: string; references: number; frames: number; selected_frames: number; actor_age_range: [number, number] | null; features: Record<string, any> }
 
@@ -46,6 +47,8 @@ export default function ProfilesTab({ cid }: { cid: string }) {
                 {p.features.skipped && Object.entries(p.features.skipped as Record<string, number>).filter(([, v]) => v).map(([k, v]) => ` · ${v} skipped (${k})`).join("")}</div>
             )}
             {p.features?.error && <div className="text-bad">{p.features.error}</div>}
+            {p.status === "ready" && p.features?.eyes?.error && <div className="text-bad">Eyes: {p.features.eyes.error}</div>}
+            {p.status === "ready" && p.features?.eyes?.built_at && <EyeEvidence profileId={p.id} builtAt={p.features.eyes.built_at} />}
             <div className="font-mono text-[10px] text-mute select-all">profile id: {p.id}</div>
           </div>
         ))}

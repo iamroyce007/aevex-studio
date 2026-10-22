@@ -47,7 +47,12 @@ def get_job(job_id: str, user: User = Depends(get_current_user), db: Session = D
     job = db.get(Job, job_id)
     if job is None or not _can_see(db, job, user):
         raise HTTPException(404, "job not found")
-    return job_out(job)
+    out = job_out(job)
+    if job.kind == "render" and job.status in ("running", "succeeded"):
+        from aevex.services.renders import live_url
+
+        out.live_url = live_url(job.id, user.id)
+    return out
 
 
 @router.post("/jobs/{job_id}/cancel", response_model=JobOut)

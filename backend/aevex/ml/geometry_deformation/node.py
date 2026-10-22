@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import numpy as np
 
+from aevex.ml.imaging import ops
+
 from aevex.ml.face import mesh as M
 from aevex.ml.geometry_deformation.field import GeometryPlan, solve, warp
 from aevex.pipeline.graph import FaceContext, Node, register_node
 
-MAX_DISP = 0.12  # hard cap on any pixel's displacement, in inter-ocular distances
+MAX_DISP = 0.24  # hard cap on any pixel's displacement, in inter-ocular distances (fold guard still applies)
 
 
 def plan_for(ctx: FaceContext) -> GeometryPlan:
@@ -37,12 +39,23 @@ def jacobian_min(disp: np.ndarray, step: int = 1) -> float:
     return float(((1 - dux) * (1 - dvy) - duy * dvx).min())
 
 
-def fold_guard(disp: np.ndarray, floor: float = 0.5) -> float:
+MAX_STRETCH = 0.55  # largest local gradient of the field (55 % stretch or shear; pins alone reach ~0.4 at 2× power)
+HARD_FLOOR, HARD_STRETCH = 0.3, 0.75  # beyond these the field is scaled down at once, whatever the history
+
+
+def max_gradient(disp: np.ndarray) -> float:
+    return float(max(np.abs(np.gradient(disp[..., c], axis=a)).max() for c in (0, 1) for a in (0, 1)))
+
+
+def fold_guard(disp: np.ndarray, floor: float = 0.5, max_stretch: float | None = None) -> float:
     """Largest scale in (0, 1] keeping the backward map orientation-preserving with ≤ 2× local stretch
-    (Jacobian ≥ ``floor``), however many edits were stacked."""
-    if jacobian_min(disp) >= floor:
-        return 1.0
-    lo, hi = 0.0, 1.0
+    (Jacobian ≥ ``floor``) and no gradient above ``max_stretch``, however many edits were stacked."""
+    g = max_gradient(disp)
+    limit = MAX_STRETCH if max_stretch is None else max_stretch
+    stretch = min(1.0, limit / g) if g > 0 else 1.0  # the gradient is linear in the scale
+    if jacobian_min(disp * stretch) >= floor:
+        return stretch
+    lo, hi = 0.0, stretch
     for _ in range(8):
         mid = (lo + hi) / 2
         if jacobian_min(disp * mid) >= floor:
@@ -65,9 +78,15 @@ def apply(ctx: FaceContext, p: dict) -> None:
         disp = disp * (1 - np.clip(np.maximum.reduce(occ), 0, 1))[..., None]
     scale = fold_guard(disp)
     state = ctx.extras.get("temporal")
-    if state is not None:  # tighten instantly when needed, relax slowly: edit size must not breathe between frames
+    if state is not None:
+        # The edit's size must not pump between frames: approach a lower scale over a few frames and release it
+        # over several seconds; only a field near folding (hard limits) is scaled down at once.
         key = ("geometry_fold_scale", ctx.face.track)
-        scale = min(scale, state.get(key, 1.0) + 0.02)
+        prev = state.get(key)
+        if prev is not None:  # a new shot or face starts at the scale it needs
+            scale = max(scale, prev - 0.04) if scale < prev else min(scale, prev + 0.004)
+        if scale > 0.0:
+            scale = min(scale, fold_guard(disp, HARD_FLOOR, HARD_STRETCH))
         state[key] = scale
     if scale < 1.0:
         disp = disp * scale
@@ -76,7 +95,19 @@ def apply(ctx: FaceContext, p: dict) -> None:
         if msg not in notes:
             notes.append(msg)
         ctx.geometry["fold_guard_scale"] = round(scale, 3)
-    ctx.work = warp(ctx.work, disp)
+    orn = ctx.mask("ornaments")
+    if orn.any():
+        # Jewellery is a layer above the skin: take it out, warp the skin beneath, put it back exactly as filmed.
+        # (Freezing the field on a thin chain would tear the warp, and warping it would drag or ghost it.)
+        # The fill is used only where skin that sat under the jewellery has moved into view, so still pixels and
+        # skin beside the chain stay exactly as filmed.
+        under = np.clip(ops.gauss(orn, 0.006 * ctx.iod) * 2, 0, 1)
+        src = warp(under, disp) * np.clip(np.linalg.norm(disp, axis=2) / 0.5, 0, 1)
+        skin = warp(ctx.work, disp) * (1 - src[..., None]) + warp(ops.fill_masked(ctx.work, under, 0.02 * ctx.iod), disp) * src[..., None]
+        keep = np.clip(ops.gauss(orn, 0.003 * ctx.iod) * 3, 0, 1)[..., None]  # firm edges: no half-dragged links
+        ctx.work = skin * (1 - keep) + ctx.work * keep
+    else:
+        ctx.work = warp(ctx.work, disp)
     ctx.extras["geometry_disp"] = disp
     ctx.geometry["max_disp_px"] = float(np.linalg.norm(disp, axis=2).max())
 

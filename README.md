@@ -20,6 +20,29 @@ AI-assisted video transformation and CGI studio covering:
 | [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Phased plan with honest per-feature status |
 | [docs/MODELS_AND_LICENSES.md](docs/MODELS_AND_LICENSES.md) | Every model/dependency, licence, acquisition steps |
 | [docs/PRIVACY_AND_CONSENT.md](docs/PRIVACY_AND_CONSENT.md) | Consent workflow, encryption, retention, deletion, provenance |
+| [docs/ACCEPTANCE_MATRIX.md](docs/ACCEPTANCE_MATRIX.md) | What is tested, how, what is not; evaluation metrics and thresholds |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Plan for specs 9–15: stability and skin realism fixes, cheek contouring, selective rendering, 3D face reconstruction, body editing, audit |
+
+## Run
+
+**Local development**
+```bash
+cp .env.example .env    # optional: AEVEX_GEMINI_API_KEY for generative references
+cd backend && uv venv && uv pip install -e ".[dev]" && .venv/bin/aevex models download && .venv/bin/aevex serve --reload
+cd frontend && npm install && npm run dev    # http://localhost:3000
+```
+
+**Docker Compose** (API, Celery worker, Redis and the editor; one shared data volume)
+```bash
+cp .env.example .env
+docker compose up --build                                                  # CPU
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build  # NVIDIA GPU for the worker
+```
+
+The Compose files have not been run on the development machine, which has no Docker.
+
+**Tests**: `cd backend && .venv/bin/python -m pytest -q`. Clips in `testdata/media` and the downloaded models
+enable the real-footage tests.
 
 ## Layout
 

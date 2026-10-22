@@ -1,0 +1,41 @@
+# AEVEX Studio on one machine, CPU only:  docker compose up --build
+# Editor: http://localhost:3000   API: http://localhost:8000/docs
+# Secrets (AEVEX_SECRET_KEY, AEVEX_GEMINI_API_KEY, …) come from .env next to this file; it is never baked into images.
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    env_file: [.env]
+    environment:
+      AEVEX_JOB_BACKEND: celery
+      AEVEX_REDIS_URL: redis://redis:6379/0
+      AEVEX_CORS_ORIGINS: '["http://localhost:3000"]'
+    volumes: [aevex-data:/data]  # shared with the worker: media, database, live render streams
+    ports: ["8000:8000"]
+    depends_on: [redis]
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    command: ["aevex", "worker", "--queues", "media,vision,audio,training", "--concurrency", "2", "--pool", "threads", "--beat"]
+    env_file: [.env]
+    environment:
+      AEVEX_JOB_BACKEND: celery
+      AEVEX_REDIS_URL: redis://redis:6379/0
+    volumes: [aevex-data:/data]
+    depends_on: [redis]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      args: { NEXT_PUBLIC_AEVEX_API: "http://localhost:8000" }
+    ports: ["3000:3000"]
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  aevex-data:

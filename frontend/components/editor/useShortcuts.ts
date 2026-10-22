@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useEditor } from "@/lib/store";
 
 /** Editor keyboard shortcuts (ignored while typing in a field). */
-export function useShortcuts(frameCount: number) {
+export function useShortcuts(frameCount: number, onRender?: () => void) {
   useEffect(() => {
     const typing = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -28,6 +28,8 @@ export function useShortcuts(frameCount: number) {
         case "g": case "G": s.setView(s.view === "mesh" ? "compare" : "mesh"); break;
         case "m": case "M": s.setView(s.view === "masks" ? "compare" : "masks"); break;
         case "k": case "K": s.toggleOverlay("marks"); break;
+        case "f": case "F": s.toggleOverlay("faces"); break;
+        case "r": case "R": onRender?.(); break;
         case "e": case "E": s.setTool("brush"); s.setBrush({ effect: s.brush.effect === "erase" ? "smooth" : "erase" }); break;
         case "[": s.setBrush({ size: Math.max(0.02, +(s.brush.size - 0.01).toFixed(2)) }); break;
         case "]": s.setBrush({ size: Math.min(0.4, +(s.brush.size + 0.01).toFixed(2)) }); break;
@@ -42,5 +44,5 @@ export function useShortcuts(frameCount: number) {
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
-  }, [frameCount]);
+  }, [frameCount, onRender]);
 }

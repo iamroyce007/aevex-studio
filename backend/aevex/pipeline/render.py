@@ -49,8 +49,14 @@ class FrameEditor:
         temporal = module_params(doc, "temporal", 0) or {"strength": 60, "landmark_smoothing": 50, "scene_cut_sensitivity": 50}
         self.cuts = cuts_from_scores(analysis.scene_scores, float(temporal.get("scene_cut_sensitivity", 50)))
         self.stabilizers = {t: LandmarkStabilizer(float(temporal.get("landmark_smoothing", 50))) for t in doc.targets.track_ids}
+        # expression values scale several edits (smiles damp cheek edits, jaw opening damps the lower face); raw
+        # per-frame blendshapes jitter, which made edit sizes pulse, so they are filtered like the landmarks
+        from aevex.ml.temporal.landmarks import OneEuro
+
+        self.blend_filters = {t: OneEuro(2.5, beta=4.0) for t in doc.targets.track_ids}
         self.temporal_strength = float(temporal.get("strength", 60))
         self.need_seg = needs_segmentation(doc)
+        self._stage_work: dict[tuple[int, str], bool] = {}
         self.cam = Camera.approximate(width, height)
         self.poses: dict[int, object] = {}
         from aevex.ml.feature_tracking.tracker import MarkTracker
@@ -82,6 +88,7 @@ class FrameEditor:
         if cut:
             self.correction.reset()
             self.poses.clear()
+            self.extras["temporal"].clear()  # pose/geometry/accessory smoothing starts over in a new shot
             self.extras["mark_tracker"].reset()
         out = image
         contexts = []
@@ -102,28 +109,39 @@ class FrameEditor:
                 segm = shared_segmenter()
                 if segm is not None:
                     seg = segm.segment(out, head_crop_box(lm, self.w, self.h))
-            face = FaceFrame(idx, track, lm, self.a.obs_blend[i], pose, float(self.a.obs_presence[i]))
-            extras = {**self.extras, "track": track, "time": t}
-            edited, ctx = process_face(out, face, self.doc, seg, extras=extras)
+            blend = self.a.obs_blend[i]
+            if stabilise:
+                f = self.blend_filters[track]
+                if cut:
+                    f.reset()
+                blend = np.clip(f(blend.astype(np.float32), t), 0, 1)
+            face = FaceFrame(idx, track, lm, blend, pose, float(self.a.obs_presence[i]))
+            person = self.doc.person_of(track)
+            extras = {**self.extras, "track": track, "time": t, "person": person.id if person else None}
+            doc = self.doc.for_track(track)  # this person's own edits, or the shared ones
+            edited, ctx = process_face(out, face, doc, seg, extras=extras)
             if stabilise and self.temporal_strength > 0:
                 edited = self.correction.stabilise(track, out, edited, ctx)
-            if self._has_stage("geometry"):
-                edited, ctx = process_face(edited, face, self.doc, seg, extras=extras, stages=("geometry",))
-            if self._has_stage("cgi"):
-                edited, _ = process_face(edited, face, self.doc, seg, extras=extras, stages=("cgi",))
+            if self._has_stage(doc, "geometry"):
+                edited, ctx = process_face(edited, face, doc, seg, extras=extras, stages=("geometry",))
+            if self._has_stage(doc, "cgi"):
+                edited, _ = process_face(edited, face, doc, seg, extras=extras, stages=("cgi",))
             out = edited
             contexts.append(ctx)
         return out, contexts
 
-    def _has_stage(self, stage: str) -> bool:
-        from aevex.pipeline.graph import has_stage_work
+    def _has_stage(self, doc: EditDocument, stage: str) -> bool:
+        key = (id(doc), stage)
+        if key not in self._stage_work:
+            from aevex.pipeline.graph import has_stage_work
 
-        return has_stage_work(self.doc, stage)
+            self._stage_work[key] = has_stage_work(doc, stage)
+        return self._stage_work[key]
 
 
 def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDocument, opts: ExportOptions, out_path: Path, *,
                  frame_range: tuple[int, int] | None = None, max_side: int | None = None, features: list[dict] | None = None,
-                 project_id: str | None = None,
+                 project_id: str | None = None, live_dir: Path | None = None,
                  on_progress: Callable[[float], None] | None = None, should_cancel: Callable[[], bool] | None = None) -> dict:
     clip = None
     if frame_range is not None:
@@ -143,6 +161,10 @@ def render_video(source: Path, info: MediaInfo, analysis: Analysis, doc: EditDoc
     plan = plan_export(opts, info, source, clip=clip, override_audio=override_audio)
     dec = FrameDecoder(source, info, depth=plan.process_depth, max_side=max_side,
                        start_time=clip[0] if clip else None, end_time=clip[1] if clip else None)
+    if live_dir is not None:  # also stream the frames as they are edited, so the editor can play them at once
+        from aevex.services.renders import hls_output_args
+
+        plan.extra_outputs = [hls_output_args(live_dir, dec.width, dec.height, plan.extra_maps[0] if plan.extra_maps else None)]
     editor = FrameEditor(analysis, doc, dec.width, dec.height, features, project_id)
     total = (frame_range[1] - frame_range[0] + 1) if frame_range else analysis.frame_count
     edited_frames = 0
@@ -218,6 +240,10 @@ def render_job(ctx: JobContext) -> dict:
         opts = opts.model_copy(update={"preset": "mp4_h264", "quality": "draft", "resolution": "source"})
     fr = ctx.params.get("range")
     work = Path(tempfile.mkdtemp(dir=get_settings().scratch_dir, prefix="render-"))
+    from aevex.services.renders import clean_live, live_dir, remux_to_mp4
+
+    clean_live()
+    live = live_dir(ctx.job_id, create=True)
     try:
         ctx.stage("Rendering", 0.0, 0.95)
         with get_storage().local_copy(key) as src:
@@ -227,16 +253,21 @@ def render_job(ctx: JobContext) -> dict:
 
                 stats = render_video(Path(src), info, analysis, doc, opts, out, frame_range=tuple(fr) if fr else None,
                                      features=features_for_project(pid), project_id=pid,
-                                     max_side=1280 if preview else None, on_progress=ctx.progress, should_cancel=ctx.cancel_requested)
+                                     max_side=1280 if preview else None, live_dir=live,
+                                     on_progress=ctx.progress, should_cancel=ctx.cancel_requested)
             except Cancelled:
                 raise JobCancelled()
         ctx.stage("Storing output", 0.95, 1.0)
         kind = "preview" if preview else "output"
+        playable = None if preview else remux_to_mp4(live, work / "playable.mp4")
         with session_scope() as db:
             project = db.get(Project, pid)
             out_asset = store_asset(db, path=out, key=f"projects/{pid}/renders/{ctx.job_id}{out.suffix}", kind=kind,
                                     owner_id=owner, project_id=pid, media_info=probe(out).to_dict(),
                                     filename=f"{project.name}_{'preview' if preview else 'render'}{out.suffix}")
+            play_asset = out_asset if playable is None else store_asset(
+                db, path=playable, key=f"projects/{pid}/renders/{ctx.job_id}.playable.mp4", kind="preview", owner_id=owner,
+                project_id=pid, media_info=probe(playable).to_dict(), filename=f"{project.name}_preview.mp4")
             from aevex.models import GeneratedReference
             from aevex.pipeline.profiles import profile_ids
 
@@ -247,7 +278,8 @@ def render_job(ctx: JobContext) -> dict:
             pkey = f"projects/{pid}/renders/{ctx.job_id}.provenance.json"
             store_asset(db, path=_write_json(work / "provenance.json", prov), key=pkey, kind="provenance", owner_id=owner,
                         project_id=pid, filename="provenance.json")
-        return {"asset_id": out_asset.id, **stats}
+        return {"asset_id": out_asset.id, "preview_asset_id": play_asset.id,
+                "live_offset": float(analysis.frame_times[fr[0]]) if fr else 0.0, **stats}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

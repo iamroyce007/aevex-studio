@@ -36,15 +36,23 @@ def _track_for(points_px: np.ndarray, faces: dict[int, np.ndarray]) -> int | Non
     return best
 
 
+def _stroke_sets(doc: EditDocument) -> list[tuple[dict, list[int]]]:
+    """(modules, tracks their strokes may land on): a person's own edits stay on that person's faces."""
+    if doc.people is None:
+        return [(doc.modules, doc.targets.track_ids)]
+    shared = [t for t in doc.targets.track_ids if (p := doc.person_of(t)) is None or p.modules is None]
+    return [(doc.modules, shared)] + [(p.modules, p.tracks) for p in doc.people if p.modules is not None]
+
+
 def anchor_document(doc: EditDocument, analysis, width: int, height: int) -> int:
     """Fill ``anchors`` for strokes that have none. Returns how many strokes were anchored."""
     n = 0
-    for state in doc.modules.values():
-        for stroke in state.masks:
+    for modules, tracks in _stroke_sets(doc):
+        for stroke in (s for state in modules.values() for s in state.masks):
             if stroke.anchors or stroke.frame >= analysis.frame_count:
                 continue
             faces = {t: analysis.landmarks_px(i, width, height)
-                     for t in doc.targets.track_ids if (i := analysis.observation(stroke.frame, t)) is not None}
+                     for t in tracks if (i := analysis.observation(stroke.frame, t)) is not None}
             if not faces:
                 continue
             pts = np.asarray(stroke.points, np.float64) * [width, height]

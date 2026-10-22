@@ -70,10 +70,12 @@ def solve(plan: GeometryPlan, shape: tuple[int, int], step: int = 4) -> np.ndarr
         iy = np.clip(np.round(pin.points[:, 1] / step).astype(int), 0, gx.shape[0] - 1)
         incoming = float(np.linalg.norm(field_[iy, ix], axis=1).max(initial=0.0))
         sigma = max(pin.sigma, 2.5 * incoming)
-        keep = np.ones(gx.shape, np.float32)
+        # falloff by distance to the pin's nearest point: a product over points would compound (20 lip points at
+        # 0.9 each leave 12 %) and freeze the field far from the pin, by an amount that changed every frame
+        near = np.zeros(gx.shape, np.float32)
         for p in pin.points:
-            keep *= 1 - np.exp(-((gx - p[0]) ** 2 + (gy - p[1]) ** 2) / (2 * sigma * sigma))
-        field_ *= keep[..., None]
+            near = np.maximum(near, np.exp(-((gx - p[0]) ** 2 + (gy - p[1]) ** 2) / (2 * sigma * sigma)))
+        field_ *= (1 - near)[..., None]
     out = cv2.resize(field_, (w, h), interpolation=cv2.INTER_CUBIC)
     if plan.max_disp > 0:  # clamp at full resolution so cubic overshoot cannot exceed the cap
         mag = np.linalg.norm(out, axis=2, keepdims=True)

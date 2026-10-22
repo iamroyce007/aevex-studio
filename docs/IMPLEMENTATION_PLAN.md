@@ -19,9 +19,25 @@ Legend: ✅ done (tests pass) · 🔄 in progress · ⏳ planned
 | 7 | Reference-guided de-aging (Mode A) | Synthetic-profile infrastructure tests (`tests/test_reference_deaging.py`) | ✅ (experimental) |
 | 8 | Model registry, isolated adapters, training (Mode B) | Zero-influence + concurrency + integrity tests (`tests/test_model_isolation.py`) | ✅ (infrastructure; test-fixture base only) |
 | 9 | Voice engine | Timing/sync/pitch/formant/locality/consent tests (`tests/test_voice.py`) | ✅ (DSP; neural unavailable) |
-| 10 | CGI accessories | Pose-lock reprojection tests | ⏳ |
+| 10 | CGI accessories | Pose-lock reprojection, occlusion, import (`tests/test_cgi.py`) | ✅ (CPU rasteriser) |
 | 11 | Editor UI | Browser walkthrough of every panel | ✅ (`frontend/`) |
-| 12 | Evaluation, acceptance matrix, deployment | Evaluation reports, Compose up | ⏳ |
+| 12 | Evaluation, acceptance matrix, deployment | Metric tests, `docs/ACCEPTANCE_MATRIX.md`, Compose files | ✅ (Compose not run here: no Docker) |
+
+Specifications received after Phase 12 (specs 9–19) are tracked as a checklist in
+[ROADMAP.md](ROADMAP.md), the living plan. Status on 2026-10-22:
+
+| Workstream | Spec | Status |
+|---|---|---|
+| A1 Stability, neck, ornaments | 14 | 🔄 wobble, fold-guard, pin and jewellery fixes done (`test_ornaments.py`, `test_geometry.py`); diagnostics and neck layer open |
+| A2 Skin realism | 15 | ⏳ |
+| B Cheek contouring | 11 | 🔄 engine, presets and `test_cheek_contour.py` done; overlay and reference matching open |
+| C Selective rendering | 12 | ⏳ |
+| D 3D + reference-guided reconstruction | 10, 16 | ⏳ (reuses I's fitter; reference infrastructure exists) |
+| E Body editing | 9 | ⏳ |
+| G Hair grooming | 17 | ⏳ |
+| H Multi-angle / profiles | 18 | 🔄 3D-aware edits to ~45°; audit open |
+| I Eye reconstruction | 19 | 🔄 Phases 1–3: multi-reference periocular fit, evidence, API and UI (`test_periocular.py`) |
+| F Audit and benchmarks | 13 | ⏳ last |
 
 ## Phase details
 
@@ -186,6 +202,22 @@ As built (`aevex/ml/voice/dsp.py`, `aevex/pipeline/voice.py`, `aevex/api/voice.p
 - Procedural glasses, sunglasses and hats, plus custom GLB import.
 - Pose-smoothed perspective rendering with head/face occlusion, shadows and reflections.
 
+Status (`aevex/ml/cgi/`, `api/accessories.py`):
+- **Catalogue:** 7 built-ins (classic, round wire, wayfarer, aviator; cap, fedora, beanie) built
+  procedurally in canonical-face cm; GLB/glTF/OBJ/STL import, auto-scaled by category; thumbnails.
+- **Pose lock:** solvePnP head pose for perspective, then a 2D similarity fitted from the projected
+  canonical eyes (and forehead for hats) to the tracked ones. Lens anchors stay within 4 % of eye
+  distance through a moving clip; only sub-pixel jitter is smoothed.
+- **Occlusion:** face-mesh depth buffer (the nose hides the far lens rim); a head ellipsoid inside the
+  temple line hides the far temple as the head turns and the back of a brim; temples go under
+  segmented hair.
+- **Look:** Blinn–Phong in linear light; light side from the face's own shading; exposure from the
+  whites of the eyes; tinted lenses with Fresnel reflection and highlights; offset, blurred contact
+  shadow on the skin.
+- **Editor:** Features tab → Accessories (add, colours, lens darkness, shine, metal, fit, shadow,
+  reflections, occlusion, who wears it).
+- **Limits:** CPU rasteriser with flat shading; no hand occlusion; hats don't model hair volume.
+
 **11. Editor.**
 - Viewer with before/after, face overlay, timeline and keyframes.
 - Panels: module inspectors, Advanced Face Details, Historical References, Voice Studio, Character
@@ -221,3 +253,42 @@ Status (`frontend/`, Next.js 15 + Tailwind 4 + Zustand + TanStack Query + Radix)
 - Human rating UI and an acceptance matrix (profiles, low light, fast motion, blinking, talking,
   skin tones, facial hair, glasses).
 - Docker Compose (CPU and GPU) and final documentation.
+
+Status:
+- **Evaluation job** (`pipeline/evaluation.py`, `api/evaluation.py`): flicker, re-tracked landmark
+  jitter, identity, sharpness, seam and expression on sampled frames of the edited people; A/V
+  offset, pitch/prosody and a band-envelope intelligibility proxy when the voice changed.
+- **Reports and ratings:** reports carry pass/fail checks; 1–5 human ratings per criterion are stored
+  beside them (Export tab).
+- **Acceptance matrix:** `docs/ACCEPTANCE_MATRIX.md`, with untested scenarios marked as such.
+- **Deployment:** `docker-compose.yml` (API, Celery worker, Redis, editor; shared data volume) and
+  `docker-compose.gpu.yml`.
+- **Docs:** `docs/MODELS_AND_LICENSES.md`, `docs/PRIVACY_AND_CONSENT.md`.
+
+**People, rendering and texture (added after Phase 11).**
+- **People:** face tracks are grouped into people by SFace embeddings, with co-occurring tracks never
+  merged; prominent people are listed and small or brief faces folded away. Each person can be
+  edited or left alone, renamed, merged, discarded, or given their own edits (whole-clip settings
+  such as stability and voice stay shared).
+- **Rendering:**
+  - one render per project (a new one replaces a running one);
+  - interrupted jobs are recorded after a restart;
+  - every render streams HLS while it runs, so the editor plays it up to the rendered frame;
+  - every render stores a playable copy next to the download.
+- **Texture cover:** removed lines, wrinkles, scars and spots take texture cloned from the person's
+  clean skin nearby (face-anchored offsets, contrast-matched) instead of staying smooth.
+
+**Eye reconstruction, Phases 1–3 (spec 19; see ROADMAP.md, workstream I).**
+- **Fit** (`ml/periocular/fit.py`): a shared periocular shape fitted across all of an age profile's
+  references. Each reference has its own camera.
+- **Weighting:** expression-gated lids, robust reweighting, visibility, and a cap on how much one
+  video counts.
+- **Uncertainty:** exact per-vertex uncertainty. Depth is reported only when views differ by 25° or
+  more.
+- **Evidence** (`ml/periocular/evidence.py`): per-reference eye quality, view, expression and task
+  ranking, plus a coverage report that asks for the missing angles.
+- **Pipeline** (`pipeline/eyes.py`): built with each profile and encrypted at rest; per-property
+  exclusions are kept.
+- **API and UI:** `GET /age-profiles/{id}/eyes`, `PUT …/eyes/exclusions`, and the Eyes panel on the
+  Age profiles tab.
+- **Not yet:** rendering eye edits into video (Phase 4 onward).
