@@ -192,6 +192,13 @@ def recover_interrupted(*, force: bool = False) -> int:
             job.error = "Interrupted: the server restarted before this job finished. Start it again."
             job.finished_at = utcnow()
             n += 1
+            if job.kind in ("ingest", "analyze") and job.project_id:
+                # the project would otherwise say "analyzing" forever, with no way to retry
+                from aevex.models import Project
+
+                project = db.get(Project, job.project_id)
+                if project is not None and project.status in ("queued", "ingesting", "analyzing"):
+                    project.status = "error"
     if n:
         log.warning("marked %d interrupted job(s) as failed", n)
     return n

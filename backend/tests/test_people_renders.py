@@ -101,16 +101,27 @@ def test_interrupted_jobs_are_recorded_after_a_restart():
     from aevex.models import Job
     from aevex.services.jobs import recover_interrupted
 
+    from aevex.models import Project, User
+
     init_db()
     with session_scope() as db:
         job = Job(kind="render", params={}, status="running")
         db.add(job)
+        user = db.query(User).first() or User(email="recover@test.local", display_name="Recovery test")
+        db.add(user)
         db.flush()
-        jid = job.id
-    assert recover_interrupted(force=True) >= 1
+        project = Project(owner_id=user.id, name="cut off mid-analysis", status="analyzing")
+        db.add(project)
+        db.flush()
+        analyze = Job(kind="analyze", params={}, status="running", project_id=project.id)
+        db.add(analyze)
+        db.flush()
+        jid, pid = job.id, project.id
+    assert recover_interrupted(force=True) >= 2
     with session_scope() as db:
         j = db.get(Job, jid)
         assert j.status == "failed" and "restarted" in j.error
+        assert db.get(Project, pid).status == "error"  # retryable, not "analyzing" forever
 
 
 @requires_testdata
