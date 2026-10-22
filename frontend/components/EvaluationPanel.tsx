@@ -11,7 +11,8 @@ interface Report {
 }
 const CRITERIA: [string, string][] = [["realism", "Realism"], ["identity", "Same person"], ["temporal", "Steady over time"],
                                       ["naturalness", "Natural look"], ["lip_sync", "Lip sync"]];
-const fmt = (k: string, v: number) => (k === "av_offset_ms" ? `${v.toFixed(0)} ms` : k === "pitch_change_st" ? `${v.toFixed(1)} st` : v.toFixed(2));
+const fmt = (k: string, v: number) => (k === "av_offset_ms" ? `${v.toFixed(0)} ms` : k === "pitch_change_st" ? `${v.toFixed(1)} st`
+  : k.endsWith("_frames") ? `${v.toFixed(0)} frames late` : v.toFixed(2));
 
 /** Objective measurements of the last render against the original, with 1–5 human ratings beside them. */
 export default function EvaluationPanel({ projectId, hasRender }: { projectId: string; hasRender: boolean }) {

@@ -41,9 +41,13 @@ CHECKS = {  # metric: (good if, threshold, plain-language label)
     "flicker": ("<=", 1.5, "Steady over time"),
     "landmark_jitter": ("<=", 1.3, "No added shake"),
     "expression": ("<=", 0.08, "Expressions kept"),
+    "eye_detail": (">=", 0.85, "Eye detail kept"),
     "eye_shape_jitter": ("<=", 1.3, "Eye shape steady"),
     "iris_size_jitter": ("<=", 1.3, "Iris size steady"),
     "blink_correlation": (">=", 0.9, "Blinks kept"),
+    "blink_lag_frames": ("abs<=", 1.0, "Blinks on time"),  # within a frame: the lag is a cross-correlation peak
+    "gaze_correlation": (">=", 0.9, "Gaze kept"),
+    "gaze_lag_frames": ("abs<=", 1.0, "No gaze delay"),
     "av_offset_ms": ("abs<=", 20.0, "Sound in sync"),
     "intelligibility": (">=", 0.8, "Speech stays clear"),
 }
@@ -86,6 +90,17 @@ def landmark_jitter(seq: list[np.ndarray]) -> float:
     return float(np.linalg.norm(a[2:] - 2 * a[1:-1] + a[:-2], axis=2).mean() / iod)
 
 
+def eye_box(lm: np.ndarray, w: int, h: int) -> tuple[int, int, int, int] | None:
+    """Box around both eyes and brows (where crease, lash and iris detail live)."""
+    pts = lm[[33, 133, 263, 362, 105, 334, 145, 374], :2]
+    iod = float(np.linalg.norm(lm[33, :2] - lm[263, :2]))
+    if iod < 8:
+        return None
+    x0, y0 = np.maximum(pts.min(0) - 0.12 * iod, 0).astype(int)
+    x1, y1 = np.minimum(pts.max(0) + 0.12 * iod, [w, h]).astype(int)
+    return (int(x0), int(y0), int(x1), int(y1)) if x1 - x0 > 8 and y1 - y0 > 4 else None
+
+
 def _eye_series(seq: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Per frame: eye-shape ratios (width, opening per eye, ÷ eye distance), and iris diameter ÷ eye width."""
     a = np.stack(seq)
@@ -119,7 +134,52 @@ def eye_metrics(lm_o: list[np.ndarray], lm_e: list[np.ndarray]) -> dict:
         out["iris_size_jitter"] = (float(ie.std(0).mean()) + 0.005) / (float(io.std(0).mean()) + 0.005)
     if oo.std(0).mean() > 0.01:
         out["blink_correlation"] = float(np.mean([np.corrcoef(oo[:, k], oe[:, k])[0, 1] for k in range(oo.shape[1])]))
+        out["blink_lag_frames"] = float(np.median([_lag(oo[:, k], oe[:, k]) for k in range(oo.shape[1])]))
+    go, ge = _gaze(lm_o), _gaze(lm_e)
+    if go is not None and ge is not None and len(go) >= 8:
+        # Gaze is compared after a 5-frame moving average, and only on axes where the eyes clearly move more than the
+        # re-tracker's frame-to-frame noise: otherwise the correlation measures landmark noise, not gaze.
+        so_, se_ = _smooth(go), _smooth(ge)
+        noise = np.abs(np.diff(go, axis=0)).mean(0) / np.sqrt(2)
+        moving = np.nonzero((so_.std(0) > 0.03) & (so_.std(0) > 2 * noise))[0]
+        if len(moving):
+            out["gaze_correlation"] = float(np.mean([np.corrcoef(so_[:, k], se_[:, k])[0, 1] for k in moving]))
+            out["gaze_lag_frames"] = float(np.median([_lag(so_[:, k], se_[:, k]) for k in moving]))
     return out
+
+
+def _smooth(x: np.ndarray, k: int = 5) -> np.ndarray:
+    pad = np.pad(x, ((k // 2, k // 2), (0, 0)), mode="edge")
+    return np.stack([np.convolve(pad[:, j], np.ones(k) / k, mode="valid") for j in range(x.shape[1])], 1)
+
+
+def _gaze(seq: list[np.ndarray]) -> np.ndarray | None:
+    """Iris centre within each eye opening (horizontal along the corners, vertical across), per frame: (n, 4)."""
+    a = np.stack(seq)
+    if a.shape[1] < 478:
+        return None
+    cols = []
+    for outer, inner, c in ((33, 133, 468), (263, 362, 473)):
+        axis = a[:, inner, :2] - a[:, outer, :2]
+        width = np.linalg.norm(axis, axis=1, keepdims=True) + 1e-6
+        u = axis / width
+        rel = a[:, c, :2] - (a[:, outer, :2] + a[:, inner, :2]) / 2
+        cols += [(rel * u).sum(1) / width[:, 0], (rel[:, 0] * -u[:, 1] + rel[:, 1] * u[:, 0]) / width[:, 0]]
+    return np.stack(cols, 1)
+
+
+def _lag(x: np.ndarray, y: np.ndarray, max_lag: int = 5) -> int:
+    """Frames by which ``y`` trails ``x`` (positive = edited later), from the cross-correlation peak."""
+    x, y = x - x.mean(), y - y.mean()
+    best, lag = -np.inf, 0
+    for k in range(-max_lag, max_lag + 1):
+        a, b = (x[: len(x) - k], y[k:]) if k >= 0 else (x[-k:], y[: len(y) + k])
+        if len(a) < 4:
+            continue
+        c = float((a * b).sum() / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
+        if c > best + 1e-6:
+            best, lag = c, k
+    return lag
 
 
 def _nearest(observations, lm_ref: np.ndarray, w: int, h: int):
@@ -221,7 +281,7 @@ def evaluate_render(ctx: JobContext) -> dict:
     start = frames[len(frames) // 3]
     window = [f for f in range(start, min(start + 30, a.frame_count)) if f in set(frames)]
     emb = SFaceEmbedder()
-    per: dict[str, list[float]] = {"identity": [], "sharpness": [], "seam": [], "expression": []}
+    per: dict[str, list[float]] = {"identity": [], "sharpness": [], "eye_detail": [], "seam": [], "expression": []}
     lm_o, lm_e, win_o, win_e, rois = [], [], [], [], []
     ctx.stage("Measuring frames", 0.0, 0.8)
     with MediaPipeFaceLandmarker(video=False) as marker:
@@ -247,6 +307,9 @@ def evaluate_render(ctx: JobContext) -> dict:
                     except ValueError:
                         pass
                     per["sharpness"].append(sharpness_ratio(orig, edit, box))
+                    eb = eye_box(lm, w, h)
+                    if eb is not None:  # lid creases, lashes and iris texture, measured on their own
+                        per["eye_detail"].append(sharpness_ratio(orig, edit, eb))
                     s = seam_score(orig, edit, box)
                     if s is not None:
                         per["seam"].append(s)

@@ -165,11 +165,24 @@ class VideoEyeFits:
     def __init__(self, analysis):
         self.a = analysis
         self._fits: dict[int, EyeShape | None] = {}
+        self._full: dict[int, tuple] = {}
 
     def get(self, track: int) -> EyeShape | None:
         if track not in self._fits:
             self._fits[track] = self._fit(track)
         return self._fits[track]
+
+    def properties(self, track: int) -> dict | None:
+        """This person's eye properties as fitted from the video (same definitions as a profile's report)."""
+        from aevex.ml.periocular.fit import iris_size, properties
+
+        self.get(track)
+        if track not in self._full:
+            return None
+        f, obs = self._full[track]
+        props = properties(f)
+        props["iris_size"] = iris_size(obs, f)
+        return props
 
     def _fit(self, track: int) -> EyeShape | None:
         from aevex.ml.periocular.fit import EyeObservation, fit
@@ -182,9 +195,11 @@ class VideoEyeFits:
         obs = [EyeObservation(f"o{i}", a.landmarks_px(int(i), a.width, a.height)[:, :2], np.asarray(a.obs_blend[i]),
                               float(np.clip(a.obs_presence[i], 0.05, 1))) for i in idx]  # spread over the clip
         try:
-            return EyeShape.from_fit(fit(obs))
+            f = fit(obs)
         except (ValueError, np.linalg.LinAlgError):
             return None
+        self._full[track] = (f, obs)
+        return EyeShape.from_fit(f)
 
 
 
@@ -320,3 +335,32 @@ def character_comparison(character_id: str) -> dict:
         if rep is not None:
             items.append({"id": pid, "label": label, "approx_age": age, "report": rep})
     return compare_reports(items)
+
+
+
+# Suggested Under Eyes starting values from how this video's eyes differ from the profile's: only where the difference
+# is beyond twice the combined uncertainty. One percent of eye-to-eye width of fullness ≈ 25 slider points.
+POINTS_PER_PCT = 25.0
+
+
+def video_vs_profile(video: dict, profile: dict) -> dict:
+    rows, suggest = {}, {}
+    for name, v in video.items():
+        p = profile.get(name)
+        if p is None or name.endswith(".asymmetry") or v.get("value") is None or p.get("value") is None:
+            continue
+        both = v["estimated"] and p["estimated"]
+        delta = v["value"] - p["value"]
+        z = delta / max(float(np.hypot(v["std"], p["std"])), 1e-6) if both else None
+        rows[name] = {"video": v["value"], "video_std": v["std"], "profile": p["value"], "profile_std": p["std"],
+                      "estimated": both, "delta": round(delta, 2) if both else None, "z": round(z, 2) if z is not None else None}
+    def side_mean(base: str, sign: float) -> float:
+        vals = [sign * r["delta"] for k, r in rows.items() if k.split(".")[0] == base and r["z"] is not None and abs(r["z"]) >= 2]
+        return float(np.mean(vals)) if vals else 0.0
+    bags = side_mean("lower_lid_fullness", 1.0)  # fuller in the video than at the profile's age
+    trough = side_mean("tear_trough", -1.0)  # more hollow in the video
+    if bags > 0:
+        suggest["puffiness"] = int(np.clip(round(bags * POINTS_PER_PCT), 0, 100))
+    if trough > 0:
+        suggest["hollows"] = int(np.clip(round(trough * POINTS_PER_PCT), 0, 100))
+    return {"properties": rows, "under_eye": suggest}

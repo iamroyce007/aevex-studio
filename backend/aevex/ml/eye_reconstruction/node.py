@@ -43,6 +43,7 @@ SIDES = {"R": "right", "L": "left"}
 # travel at ±100, in cm along the face axes (before the naturalness limiter and the per-point cap)
 UNIT_CM, OPEN_CM, SOFT_CM = 0.22, 0.12, 0.18
 INCLINE_DEG = 7.0
+NOSE_RIDGE = [168, 6, 197, 195, 5, 4, 1]
 MAX_OPEN = 0.5  # a lid can open only a little: what was under it was never filmed
 
 
@@ -61,6 +62,19 @@ def _points(side: str) -> dict[str, list[int]]:
     return {"margin": margin, "iris": [c] + ring, "unit": margin + [c] + ring, "up_lid": G["upper"][1:-1],
             "low_lid": G["lower"][1:-1], "sulcus": G["upper1"][2:5], "lower_full": G["lower1"][3:6] + G["lower2"][3:6],
             "brow": G["brow_l"] + G["brow_u"][1:4], "rim": G["lower3"][2:7]}
+
+
+def lash_tips(lm: np.ndarray, P: dict, iod: float) -> tuple[np.ndarray, np.ndarray]:
+    """Approximate lash-tip positions: upper lashes ~0.07 eye distances out from the lid margin, lower ~0.035,
+    along the direction away from the eye's centre."""
+    c = lm[P["margin"], :2].mean(0)
+
+    def out(ids, length):
+        p = lm[ids, :2]
+        d = p - c
+        return p + d / (np.linalg.norm(d, axis=1, keepdims=True) + 1e-6) * length * iod
+
+    return out(P["up_lid"], 0.07), out(P["low_lid"], 0.035)
 
 
 def visibility(r: np.ndarray, side: str) -> float:
@@ -156,8 +170,16 @@ def geometry(ctx: FaceContext, p: dict) -> None:
             for key in soft:
                 soft[key] = soft[key] + np.array([ref[v] for v in P[key]])
         lids *= open_  # a closing lid closes fully: the edit fades with the blink
-        plan.carry(lm[P["unit"]], project(unit, k), 0.09 * iod)
-        plan.carry(lm[P["up_lid"] + P["low_lid"]], project(lids, k), 0.035 * iod, pins=lm[P["iris"][:1]], pin_sigma=0.02 * iod)
+        nose = lm[NOSE_RIDGE]  # a turned head's far eye sits by the nose: the nose never follows it
+        d_unit = project(unit, k)
+        tips_u, tips_l = lash_tips(lm, P, iod)
+        lash_d = np.vstack([d_unit[[P["margin"].index(v) for v in P["up_lid"]]], d_unit[[P["margin"].index(v) for v in P["low_lid"]]]])
+        plan.carry(np.vstack([lm[P["unit"]], tips_u, tips_l]), np.vstack([d_unit, lash_d]), 0.09 * iod,
+                   pins=nose, pin_sigma=0.03 * iod)
+        d_lids = project(lids, k)
+        # lashes ride on the lid margin: their tips get the margin's move, so they travel instead of stretching
+        plan.carry(np.vstack([lm[P["up_lid"] + P["low_lid"]], tips_u, tips_l]), np.vstack([d_lids, d_lids]), 0.035 * iod,
+                   pins=np.vstack([lm[P["iris"][:1]], nose]), pin_sigma=0.02 * iod)
         plan.carry(lm[P["sulcus"]], project(soft["sulcus"], k), 0.05 * iod, pins=lm[P["up_lid"]], pin_sigma=0.015 * iod)
         plan.carry(lm[P["lower_full"]], project(soft["lower_full"], k), 0.05 * iod, pins=lm[P["low_lid"]], pin_sigma=0.015 * iod)
         plan.add(lm[P["brow"]], project(soft["brow"], k), 0.07 * iod)

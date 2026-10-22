@@ -47,6 +47,9 @@ Thresholds are starting points, calibrated on synthetic cases; tune them on your
 | `eye_shape_jitter` | ≤ 1.3 | Eye-width jerk from re-tracked landmarks, edited ÷ original |
 | `iris_size_jitter` | ≤ 1.3 | Spread of the iris-diameter ratio, edited ÷ original (an iris must not pulse) |
 | `blink_correlation` | ≥ 0.9 | Eyelid-opening series, edited vs original (blinks stay where they were); only when the clip blinks |
+| `blink_lag_frames`, `gaze_lag_frames` | \|x\| ≤ 1 | Cross-correlation lag of blinks and gaze, edited vs original |
+| `gaze_correlation` | ≥ 0.9 | Iris position within the eye opening (5-frame average), edited vs original; only when the eyes move beyond re-tracking noise |
+| `eye_detail` | ≥ 0.85 | Eye-region sharpness (creases, lashes, iris), edited ÷ original |
 | `av_offset_ms` | \|x\| ≤ 20 | Audio envelope lag against the original |
 | `intelligibility` | ≥ 0.8 | Band-envelope correlation (a STOI-like proxy, not STOI) |
 

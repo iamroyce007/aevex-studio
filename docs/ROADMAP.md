@@ -28,7 +28,7 @@ Legend:
 | 9 | Body reconstruction, belly fat and body structure editor | E | ⏳ |
 | 17 | Follicle-level hair and strand-aware grooming | G | ⏳ |
 | 18 | Multi-angle detection, side profiles, pose-consistent editing | H | 🔄 3D-aware geometry to ~45° exists; audit and profile work open |
-| 19 | Multi-reference eye reconstruction and periocular modelling | I | 🔄 Phases 1–4 done, 5/6/8/9 partly; 7 and 10 open |
+| 19 | Multi-reference eye reconstruction and periocular modelling | I | 🔄 Phases 1–5 done; 6–10 partly. Open: strand brows/lashes (G), profile footage beyond 45°, highlight and double-edge checks |
 | 13 | Complete project audit and benchmarks | F | ⏳ runs last |
 
 ## Working rules
@@ -472,16 +472,28 @@ not acceptable, and nothing is claimed to be medically accurate.
     - Test: `test_profile_comparison_separates_age_change_from_stable_anatomy`.
     - Crow's feet and skin elasticity come from the profile's UV appearance through Reference
       De-Aging.
-  - **Open:** suggested Under Eyes values (bags, tear trough) from the profile difference.
+  - **Also done:** `GET /projects/{id}/eyes?track=&profile=` fits this person's eyes from the video
+    and compares them with the profile.
+    - Under the Eye Reconstruction module the editor lists the differences beyond 2× uncertainty.
+    - A button applies suggested Under Eyes values (puffiness, hollows) where the person's lower lids
+      are fuller or their tear troughs deeper than at the profile's age.
+    - Test: `test_video_vs_profile_suggests_under_eye_values_only_beyond_uncertainty`.
 - [~] **Phase 6. Texture and microdetail.**
   - **Done:** eye-region shading re-injects fine detail; under-eye texture cover and pore re-injection
     already existed.
-  - **Open:** crease and iris-detail preservation checks; highlight stability.
-- [ ] **Phase 7. Eyebrows and eyelashes as strands** (with G Phase 5).
+  - **Also done:** an "Eye detail kept" check in the render quality report (eye-region sharpness,
+    edited ÷ original, ≥ 0.85).
+  - **Open:** specular-highlight stability.
+- [~] **Phase 7. Eyebrows and eyelashes.**
+  - **Done:** lashes stay attached to the lid margin. Lash-tip anchors get the margin's move, so they
+    travel with lid edits instead of stretching (`test_lashes_travel_with_the_lid`). Brows move with
+    brow-ridge and depth edits.
+  - **Open:** strand-level brows and lashes (with G Phase 5).
 - [~] **Phase 8. Pose-consistent eye rendering in profile.**
   - **Done:** pose-projected 3D edits; visibility fade for an eye turned away.
-  - **Open:** self-occlusion by the nose for partly hidden eyes; profile tests on real footage (with
-    H).
+  - **Also done:** the nose ridge is pinned for eye moves, so a turned head's far eye never drags the
+    nose (`test_the_nose_stays_when_a_turned_eye_moves`).
+  - **Open:** profile (> 45°) tests on real footage (with H).
 - [~] **Phase 9. Temporal stability.**
   - **Done:**
     - the eye shapes are fixed per video and profile, so nothing is refitted per frame;
@@ -492,9 +504,27 @@ not acceptable, and nothing is claimed to be medically accurate.
     timing (correlation of the eyelid-opening series) against the original. Test:
     `test_evaluation_catches_iris_pulsing_and_delayed_blinks`, where a pulsing iris and a blink 3
     frames late both fail.
-  - **Open:** saccade latency; a double-lid-edge detector.
-- [ ] **Phase 10. Benchmark with real multi-angle footage.** Needs authorised turning footage; the
-  stock clips cover −4° to 54° on one person only.
+  - **Also done:**
+    - gaze correlation and gaze and blink lag (cross-correlation, within one frame) in the quality
+      report;
+    - gaze is compared after a 5-frame average, and only where the eyes clearly move more than
+      re-tracking noise. Unsmoothed, the stock clips showed the metric was measuring landmark noise.
+  - **Open:** a double-lid-edge detector.
+- [~] **Phase 10. Benchmark.** `scripts/benchmarks/eye_benchmark.py OUT.json CLIP…` runs a fixed eye
+  edit through the real renderer and reports, per yaw range:
+  - tracked frames and visibility;
+  - eye-shape and iris jitter, blink and gaze correlation and lag, landmark jitter, eye detail;
+  - render speed and peak memory.
+
+  Measured on stock clips (1280×720, 120 frames, with a user render running alongside):
+
+  | Clip | Yaw | Eye checks | Speed / memory |
+  |---|---|---|---|
+  | mixkit-44031 | 15–30° | all pass: gaze 0.99, blinks 0.99, eye detail 0.95, shape jitter 1.00, iris 0.95 | 1.4 fps, 1.1 GB |
+  | mixkit-33277 | 30–45° | all pass: gaze 0.94, eye detail 0.87, shape jitter 0.95, iris 1.02 | 1.3 fps, 1.2 GB |
+  | mixkit-4738 | 0–45° | faces too small to re-track: not measurable | — |
+
+  - **Open:** run on authorised footage turning beyond 45°, to profile.
 
 **Spec 19 acceptance (§20).**
 - **Met:** 1 (multiple references), 3 (multi-view prominence), 4 (lid and eyeball relationship kept:

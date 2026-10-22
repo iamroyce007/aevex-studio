@@ -217,3 +217,37 @@ def test_evaluation_catches_iris_pulsing_and_delayed_blinks():  # synthetic land
     assert not checks(pulsing)["iris_size_jitter"]["ok"]
     late = eye_metrics(orig, [frame(o) for o in blink[3:] + [1.0] * 3])  # the blink arrives three frames late
     assert not checks(late)["blink_correlation"]["ok"]
+
+
+def test_lashes_travel_with_the_lid(close):
+    from aevex.ml.eye_reconstruction.node import lash_tips
+
+    _, ctx = run(close, {"eyelid_opening": -100, "naturalness": 0})
+    P = _points("R")
+    tips, _ = lash_tips(ctx.lm, P, ctx.iod)
+    d = ctx.extras["geometry_disp"]
+    at = lambda pts: d[np.round(pts[:, 1]).astype(int), np.round(pts[:, 0]).astype(int)]  # noqa: E731
+    lid, tip = disp(ctx, P["up_lid"])[2:5], at(tips)[2:5]
+    assert np.linalg.norm(lid, axis=1).mean() > 0.005 * ctx.iod
+    assert np.linalg.norm(tip - lid, axis=1).mean() < 0.35 * np.linalg.norm(lid, axis=1).mean()  # not stretched
+
+
+def test_the_nose_stays_when_a_turned_eye_moves(turned):
+    _, ctx = run(turned, {"eye_prominence": 100, "eye_spacing": -100, "naturalness": 0})
+    eye = np.linalg.norm(disp(ctx, _points("R")["margin"] + _points("L")["margin"]), axis=1).max()
+    nose = np.linalg.norm(disp(ctx, [168, 6, 197, 195]), axis=1).max()
+    assert eye > 0.01 * ctx.iod and nose < 0.25 * eye
+
+
+def test_video_vs_profile_suggests_under_eye_values_only_beyond_uncertainty():  # synthetic property values
+    from aevex.pipeline.eyes import video_vs_profile
+
+    def props(lower, trough, spacing):
+        return {"lower_lid_fullness.R": {"value": lower, "std": 0.3, "estimated": True},
+                "tear_trough.R": {"value": trough, "std": 0.3, "estimated": True},
+                "eye_spacing": {"value": spacing, "std": 0.5, "estimated": True}}
+
+    c = video_vs_profile(props(3.0, -2.0, 40.0), props(1.0, -0.5, 40.2))
+    assert c["under_eye"] == {"puffiness": 50, "hollows": 38}
+    assert c["properties"]["eye_spacing"]["z"] is not None and abs(c["properties"]["eye_spacing"]["z"]) < 2
+    assert video_vs_profile(props(1.2, -0.6, 40.0), props(1.0, -0.5, 40.0))["under_eye"] == {}

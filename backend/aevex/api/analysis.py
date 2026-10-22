@@ -140,3 +140,35 @@ def frame_image(project_id: str, frame: int, max_side: int = 1280, source: bool 
         raise HTTPException(404, str(exc)) from exc
     ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 90])
     return Response(buf.tobytes(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
+@router.get("/projects/{project_id}/eyes")
+def project_eyes(project_id: str, track: int, profile: str | None = None, user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """This person's eye properties fitted from the video, and (with an age profile) how they differ from the
+    profile's, with suggested Under Eyes starting values where the difference is beyond the uncertainty."""
+    from aevex.models import AgeProfile
+    from aevex.core.security import require_character
+    from aevex.pipeline.eyes import load_eye_report, video_eye_fits, video_vs_profile
+    from aevex.services.consent import ConsentError, require_consent
+
+    project = require_project(db, project_id, user)
+    a = project_analysis(db, project)
+    props = video_eye_fits(project.id, a).properties(track)
+    if props is None:
+        raise HTTPException(404, "this person is not on screen long enough to fit their eyes")
+    out: dict = {"video": props}
+    if profile:
+        prof = db.get(AgeProfile, profile)
+        if prof is None:
+            raise HTTPException(404, "profile not found")
+        require_character(db, prof.character_id, user)
+        try:
+            require_consent(db, prof.character_id, "face_reference")
+        except ConsentError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        rep = load_eye_report(prof.character_id, prof.id)
+        if rep is None:
+            raise HTTPException(409, "this profile has no eye model yet: rebuild it")
+        out["comparison"] = video_vs_profile(props, rep["properties"])
+    return out
