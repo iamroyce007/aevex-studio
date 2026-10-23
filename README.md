@@ -32,6 +32,11 @@ cd backend && uv venv && uv pip install -e ".[dev]" && .venv/bin/aevex models do
 cd frontend && npm install && npm run dev    # http://localhost:3000
 ```
 
+**Day to day:** `./aevex.sh start` runs the API and the editor detached from the terminal or app that started
+them, so renders and analyses keep going when that window closes. Use `./aevex.sh status` to see the servers
+and running jobs, `./aevex.sh logs` to follow the API log, and `./aevex.sh stop` to stop them; stop refuses
+while jobs are running unless you pass `--force`.
+
 **Docker Compose** (API, Celery worker, Redis and the editor; one shared data volume)
 ```bash
 cp .env.example .env
