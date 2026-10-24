@@ -34,7 +34,17 @@ export default function Characters() {
               </div>
             </Link>
           ))}
-          {list.data?.length === 0 && <div className="text-sm text-mute">No characters yet.</div>}
+          {list.data?.length === 0 && (
+            <div className="text-sm text-mute space-y-1 sm:col-span-2">
+              <div>No characters yet. To use someone&apos;s reference photos (for eye or age reconstruction):</div>
+              <ol className="list-decimal ml-5 text-[12px] space-y-0.5">
+                <li>Create a character for that person here.</li>
+                <li>Record their consent (Consent tab).</li>
+                <li>Upload photos or videos with their licence (References tab).</li>
+                <li>Build the age profile (Age profiles tab); this also builds the eye model.</li>
+              </ol>
+            </div>
+          )}
         </div>
         <Section title="New character">
           <div className="space-y-2">
@@ -47,7 +57,12 @@ export default function Characters() {
             <label className="text-[11px] text-mute flex items-center gap-2">Retention (days)
               <input type="number" min={1} className={input} value={f.retention_days} onChange={(e) => setF({ ...f, retention_days: Number(e.target.value) })} />
             </label>
-            <button className={btnPrimary} disabled={!f.display_name || create.isPending} onClick={() => create.mutate()}>Create</button>
+            <button className={btnPrimary} disabled={!f.display_name || (!!f.birth_date && !f.birth_date_source.trim()) || create.isPending}
+                    onClick={() => create.mutate()}>Create</button>
+            {!f.display_name && <div className="text-[11px] text-mute">Give the character a name to create it.</div>}
+            {!!f.birth_date && !f.birth_date_source.trim() && (
+              <div className="text-[11px] text-warn">Say where the birth date comes from (e.g. &quot;passport&quot;, &quot;official biography&quot;), or clear the date.</div>
+            )}
             <ErrorText error={create.error} />
           </div>
         </Section>

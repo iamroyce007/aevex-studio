@@ -70,6 +70,34 @@ def list_references(character_id: str, user: User = Depends(get_current_user), d
     return [reference_out(db, r) for r in db.scalars(select(ReferenceMedia).where(ReferenceMedia.character_id == c.id).order_by(ReferenceMedia.created_at.desc()))]
 
 
+HEIC_EXTENSIONS = {".heic", ".heif"}
+
+
+class _Converted:
+    def __init__(self, path: Path):
+        self.name = str(path)
+
+
+def _heic_to_jpeg(src: Path) -> "_Converted":
+    """HEIC/HEIF → JPEG with macOS's built-in `sips` (no extra dependency). Elsewhere the upload is refused with
+    a clear message rather than stored in a format the analysers cannot read."""
+    import shutil
+    import subprocess
+
+    sips = shutil.which("sips")
+    dst = src.with_suffix(".jpg")
+    try:
+        if sips is None:
+            raise HTTPException(415, "HEIC photos can only be converted on macOS; export them as JPEG and upload again")
+        proc = subprocess.run([sips, "-s", "format", "jpeg", "-s", "formatOptions", "95", str(src), "--out", str(dst)],
+                              capture_output=True, text=True, timeout=60)
+        if proc.returncode != 0 or not dst.exists():
+            raise HTTPException(422, f"could not read this HEIC photo: {proc.stderr.strip()[:200]}")
+    finally:
+        src.unlink(missing_ok=True)
+    return _Converted(dst)
+
+
 @router.post("/characters/{character_id}/references", status_code=201)
 def upload_reference(character_id: str, request: Request, file: UploadFile = File(...), meta: str = Form(...),
                      user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -77,7 +105,8 @@ def upload_reference(character_id: str, request: Request, file: UploadFile = Fil
 
     c = require_character(db, character_id, user, "editor")
     m = ReferenceMeta.model_validate(json.loads(meta))
-    ext_kind = classify_extension(file.filename or "")
+    heic = Path(file.filename or "").suffix.lower() in HEIC_EXTENSIONS
+    ext_kind = "image" if heic else classify_extension(file.filename or "")
     kind = m.kind or {"video": "video", "image": "photo", "audio": "voice"}.get(ext_kind or "", "")
     if kind not in ("photo", "video", "voice"):
         raise HTTPException(415, "reference must be a photo, video or voice recording")
@@ -89,8 +118,14 @@ def upload_reference(character_id: str, request: Request, file: UploadFile = Fil
     with tempfile.NamedTemporaryFile(dir=get_settings().scratch_dir, suffix=suffix, delete=False) as tmp:
         while chunk := file.file.read(8 << 20):
             tmp.write(chunk)
+    if heic:  # iPhone / Photos exports: converted to JPEG on arrival (the analysers read JPEG, PNG, TIFF…)
+        tmp = _heic_to_jpeg(Path(tmp.name))
+        suffix = ".jpg"
     try:
-        ref, result = create_reference(db, c, Path(tmp.name), kind=kind, filename=file.filename or f"reference{suffix}",
+        name = file.filename or f"reference{suffix}"
+        if heic:
+            name = str(Path(name).with_suffix(".jpg"))
+        ref, result = create_reference(db, c, Path(tmp.name), kind=kind, filename=name,
                                        user_id=user.id, license=m.license, recording_date=m.recording_date,
                                        portrayed_age=m.portrayed_age, styling=m.styling, source_title=m.source_title,
                                        provenance={**m.provenance, "uploaded_via": "api",
