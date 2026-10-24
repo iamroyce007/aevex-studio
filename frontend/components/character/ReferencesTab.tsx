@@ -14,18 +14,30 @@ export default function ReferencesTab({ cid }: { cid: string }) {
   const character = useQuery({ queryKey: ["character", cid], queryFn: () => api<Character>(`/characters/${cid}`) });
   const [files, setFiles] = useState<File[]>([]);
   const [done, setDone] = useState<Record<string, string>>({});  // file name → "uploading" | "done" | error text
+  const [permission, setPermission] = useState(false);
   const [m, setM] = useState({ recording_date: "", license: "", styling: "natural", source_title: "", copyright_owner: "", license_type: "licensed",
                                uses: ["view_analyze", "reference_storage"] as string[], research_only: false });
   const upload = useMutation({
     // several photos are usual (eye and face reconstruction want different angles): one request per file, in turn
     mutationFn: async () => {
+      if (!consented) {  // the one-step declaration: recorded as this character's consent, then the files go up
+        const fd = new FormData();
+        fd.append("payload", JSON.stringify({
+          scopes: ["face_reference", "voice_reference"], subject_name: character.data?.display_name ?? "subject",
+          rights_holder: "Declared by the uploader",
+          attestation: "I have permission to use this person's likeness for this work (declared at upload).",
+        }));
+        const r = await fetch(`${API}/api/characters/${cid}/consents`, { method: "POST", body: fd });
+        if (!r.ok) throw new Error(`Could not record the permission: ${await r.text()}`);
+        await qc.invalidateQueries({ queryKey: ["character", cid] });
+      }
       let failed = 0;
       for (const file of files) {
         setDone((d) => ({ ...d, [file.name]: "uploading" }));
         const fd = new FormData();
         fd.append("file", file);
         fd.append("meta", JSON.stringify({
-          recording_date: m.recording_date || null, license: m.license, styling: m.styling, source_title: m.source_title,
+          recording_date: m.recording_date || null, license: m.license.trim() || "Permission declared at upload", styling: m.styling, source_title: m.source_title,
           rights: { source: m.source_title, copyright_owner: m.copyright_owner, license_type: m.license_type, permitted_uses: m.uses, research_only: m.research_only },
         }));
         const r = await fetch(`${API}/api/characters/${cid}/references`, { method: "POST", body: fd });
@@ -43,7 +55,7 @@ export default function ReferencesTab({ cid }: { cid: string }) {
     onSuccess: () => setFiles([]),
   });
   const consented = !!character.data?.consent?.face_reference || !!character.data?.consent?.voice_reference;
-  const missing = !consented ? "consent" : !files.length ? "files" : !m.license.trim() ? "licence" : null;
+  const missing = !files.length ? "files" : !consented && !permission ? "permission" : null;
   return (
     <div className="grid lg:grid-cols-[1fr_360px] gap-4 items-start">
       <div className="space-y-2">
@@ -64,11 +76,7 @@ export default function ReferencesTab({ cid }: { cid: string }) {
       </div>
       <Section title="Upload a reference">
         <div className="space-y-2 text-xs">
-          {character.data && !consented && (
-            <div className="rounded border border-warn/50 bg-warn/10 p-2 text-warn">
-              Record this person&apos;s consent first (Consent tab, &quot;face reference&quot;). Their photos and videos can&apos;t be uploaded without it.
-            </div>
-          )}
+
           <input type="file" multiple accept="image/*,.heic,.heif,video/*,audio/*"
                  onChange={(e) => { setFiles(Array.from(e.target.files ?? [])); setDone({}); }} />
           {files.length > 0 && (
@@ -88,7 +96,7 @@ export default function ReferencesTab({ cid }: { cid: string }) {
           )}
           <div className="text-[11px] text-mute">Several photos from different angles (front, three-quarter, profile) give the best eye and face estimates. JPEG, PNG, HEIC, TIFF and video are accepted.</div>
           <input className={input} placeholder="Recording date (YYYY, YYYY-MM or YYYY-MM-DD)" value={m.recording_date} onChange={(e) => setM({ ...m, recording_date: e.target.value })} />
-          <input className={input} placeholder="Licence / permission (required)" value={m.license} onChange={(e) => setM({ ...m, license: e.target.value })} />
+          <input className={input} placeholder="Licence / source of the images (optional)" value={m.license} onChange={(e) => setM({ ...m, license: e.target.value })} />
           <input className={input} placeholder="Source title / origin" value={m.source_title} onChange={(e) => setM({ ...m, source_title: e.target.value })} />
           <input className={input} placeholder="Copyright owner (if known)" value={m.copyright_owner} onChange={(e) => setM({ ...m, copyright_owner: e.target.value })} />
           <select className={input} value={m.styling} onChange={(e) => setM({ ...m, styling: e.target.value })}>
@@ -102,11 +110,17 @@ export default function ReferencesTab({ cid }: { cid: string }) {
             ))}
           </div>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={m.research_only} onChange={(e) => setM({ ...m, research_only: e.target.checked })} /> research only</label>
+          {character.data && !consented && (
+            <label className="flex items-start gap-1.5 text-text">
+              <input type="checkbox" className="mt-0.5" checked={permission} onChange={(e) => setPermission(e.target.checked)} />
+              I have permission to use this person&apos;s likeness for this work.
+            </label>
+          )}
           <button className={btnPrimary} disabled={!!missing || upload.isPending} onClick={() => upload.mutate()}>
             {upload.isPending ? "Uploading…" : files.length > 1 ? `Upload & analyse ${files.length} files` : "Upload & analyse"}
           </button>
           {missing === "files" && <div className="text-[11px] text-mute">Choose one or more photos or videos to upload.</div>}
-          {missing === "licence" && <div className="text-[11px] text-warn">Fill in the licence / permission for these files to upload them.</div>}
+          {missing === "permission" && <div className="text-[11px] text-warn">Tick the permission line above to upload.</div>}
           <ErrorText error={upload.error} />
         </div>
       </Section>
