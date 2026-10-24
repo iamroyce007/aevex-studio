@@ -218,3 +218,32 @@ def test_evaluation_metrics_on_synthetic_frames():
     assert same["av_offset_ms"] == 0 and same["intelligibility"] > 0.95
     c = checks({"identity": 0.9, "seam": 0.9})
     assert c["identity"]["ok"] and not c["seam"]["ok"]
+
+
+@requires_testdata
+@requires_face_models
+def test_deleting_a_project_stops_its_jobs_and_leaves_nothing_behind(media_dir):
+    import time
+
+    from aevex.core.storage import get_storage
+    from aevex.main import create_app
+
+    clip = media_dir / "delete_me.mp4"
+    ff("-i", str(TESTDATA / "mixkit-44031.mp4"), "-t", "4", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip))
+    with TestClient(create_app()) as client:
+        with open(clip, "rb") as f:
+            proj = client.post("/api/projects", files={"file": (clip.name, f)}, data={"name": "delete me"}).json()
+        pid = proj["id"]
+        deadline = time.time() + 120  # wait until analysis is under way, so the delete races a running job
+        while time.time() < deadline:
+            jobs = client.get("/api/jobs", params={"project_id": pid}).json()
+            if any(j["kind"] == "analyze" and j["status"] == "running" for j in jobs):
+                break
+            time.sleep(0.2)
+        job_ids = [j["id"] for j in client.get("/api/jobs", params={"project_id": pid}).json()]
+        assert client.delete(f"/api/projects/{pid}").status_code == 204
+        assert client.get(f"/api/projects/{pid}").status_code == 404
+        assert all(p["id"] != pid for p in client.get("/api/projects").json())
+        time.sleep(2)  # nothing may reappear from a job that was still finishing
+        assert get_storage().list_prefix(f"projects/{pid}/") == []
+        assert all(client.get(f"/api/jobs/{j}").status_code == 404 for j in job_ids)

@@ -132,15 +132,35 @@ def patch_project(project_id: str, body: ProjectPatch, user: User = Depends(get_
     return project_out(db, project, user)
 
 
+STOP_WAIT_S = 20.0  # how long a delete waits for the project's running jobs to stop
+
+
 @router.delete("/projects/{project_id}", status_code=204)
 def delete_project(project_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Delete the project with its media, analysis, renders and jobs. Running jobs are stopped first, so none can
+    write files into the project after it is gone."""
+    import shutil
+    import time
+
+    from aevex.services.jobs.runner import request_cancel
+    from aevex.services.renders import live_dir
+
     project = require_project(db, project_id, user, "owner")
+    job_ids = [j.id for j in db.scalars(select(Job).where(Job.project_id == project.id))]
     for job in db.scalars(select(Job).where(Job.project_id == project.id, Job.status.in_(("queued", "running")))):
-        job.cancel_requested = True
+        request_cancel(db, job, commit=False)
     db.commit()
+    deadline = time.monotonic() + STOP_WAIT_S
+    while time.monotonic() < deadline:  # a job notices the cancel at its next progress update
+        db.expire_all()
+        if not db.scalar(select(Job.id).where(Job.project_id == project.id, Job.status == "running").limit(1)):
+            break
+        time.sleep(0.25)
     project.source_asset_id = project.proxy_asset_id = project.audio_asset_id = None
     db.commit()
     get_storage().delete_prefix(f"projects/{project.id}/")
+    for jid in job_ids:  # live render streams live outside the project's storage
+        shutil.rmtree(live_dir(jid), ignore_errors=True)
     db.delete(project)
     db.commit()
 
